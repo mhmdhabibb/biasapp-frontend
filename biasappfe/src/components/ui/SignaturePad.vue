@@ -85,6 +85,7 @@ function pos(e: MouseEvent | TouchEvent) {
 }
 
 function onDown(e: MouseEvent | TouchEvent) {
+  if (props.disabled) return;
   e.preventDefault();
   if (!ctx) {
     setup();
@@ -172,6 +173,7 @@ function onUp() {
 }
 
 function clear() {
+  if (props.disabled) return;
   if (!ctx || !canvasRef.value) return;
   ctx.clearRect(0, 0, canvasW, canvasH);
   lastEmitted = "";
@@ -272,4 +274,5 @@ onUnmounted(() => ro?.disconnect());
   border-color: #ef4444;
   color: #ef4444;
 }
+.sig-disabled { pointer-events: none; opacity: 0.85; }
 </style>

@@ -1245,6 +1245,21 @@ function openPrintModal(item: any = null) {
   printModalOpen.value = true
 }
 
+
+const isPrintTargetCopier = computed(() => {
+  if (printMode.value !== 'single') return true
+  if (!printTarget.value) return false
+  return isCopierReport(printTarget.value)
+})
+const visiblePrintTypeOptions = computed(() => {
+  return printTypeOptions.filter(opt => opt.value !== 'copier' || isPrintTargetCopier.value)
+})
+watch([printMode, printTarget], () => {
+  if (!visiblePrintTypeOptions.value.some(o => o.value === printType.value)) {
+    printType.value = 'technical'
+  }
+})
+
 function handleConfirmPrint() {
   if (printMode.value === 'single') {
     if (!printTarget.value) {
@@ -1954,40 +1969,22 @@ function printTable() {
         <button type="button" class="btn btn-sm btn-outline mt-2" @click="form.spareparts.push({product_id: '', qty: 1})">+ Add Sparepart</button>
       </div>
       
-      <!-- Tested and Completed Action Buttons -->
+            <!-- Tested and Completed -->
       <div class="form-row" style="margin-top: 15px; margin-bottom: 15px; border-top: 1px solid #e2e8f0; padding-top: 15px;">
         <div class="form-group">
-          <label class="form-label">Tested</label>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <button type="button" class="btn btn-outline" :class="{'btn-primary': form.is_tested}" @click="form.is_tested = true">
-              <svg v-if="form.is_tested" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              Mark as Tested
-            </button>
-            <span v-if="form.is_tested" class="text-success" style="font-weight: bold;">YES</span>
-            <span v-else class="text-neutral">NO</span>
-          </div>
+          <label class="form-check-label" style="display:flex;align-items:center;gap:8px;">
+            <input v-model="form.is_tested" type="checkbox" class="form-checkbox">
+            <span class="form-label" style="margin:0;">Tested</span>
+            <span :style="{marginLeft:'auto',fontWeight:'700',color: form.is_tested ? '#16a34a' : '#64748b'}">{{ form.is_tested ? 'YES' : 'NO' }}</span>
+          </label>
         </div>
         <div class="form-group">
-          <label class="form-label">Completed</label>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <button type="button" class="btn btn-outline" :class="{'btn-primary': form.is_completed}" @click="form.is_completed = true">
-              <svg v-if="form.is_completed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              Mark as Completed
-            </button>
-            <span v-if="form.is_completed" class="text-success" style="font-weight: bold;">YES</span>
-            <span v-else class="text-neutral">NO</span>
-          </div>
+          <label class="form-check-label" style="display:flex;align-items:center;gap:8px;">
+            <input v-model="form.is_completed" type="checkbox" class="form-checkbox">
+            <span class="form-label" style="margin:0;">Completed</span>
+            <span :style="{marginLeft:'auto',fontWeight:'700',color: form.is_completed ? '#16a34a' : '#64748b'}">{{ form.is_completed ? 'YES' : 'NO' }}</span>
+          </label>
         </div>
-      </div>
-      <div class="form-group form-check-group">
-        <label class="form-check-label">
-          <input v-model="form.is_tested" type="checkbox" class="form-checkbox"> Is Tested?
-        </label>
-      </div>
-      <div class="form-group form-check-group">
-        <label class="form-check-label">
-          <input v-model="form.is_completed" type="checkbox" class="form-checkbox"> Is Completed?
-        </label>
       </div>
 
       <div class="form-row mt-3">

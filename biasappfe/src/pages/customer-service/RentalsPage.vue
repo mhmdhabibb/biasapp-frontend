@@ -34,7 +34,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { normalizeRole } from "@/router/role-access";
 
 const toast = useToast();
@@ -71,6 +71,7 @@ const canSeeAmount = computed(() => {
 });
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 
 const hardDelete = useHardDelete(
   (id, cascade) => resources.rentals.hardRemove(id, cascade),
@@ -2046,6 +2047,9 @@ async function handleSubmit() {
           : "Transaksi sewa rental (sudah berjalan) berhasil dibuat!",
       );
       showModal.value = false;
+      if (!editingRental.value) {
+        router.push({ path: "/customer-service/service-requests", query: { tab: "delivery" } });
+      }
     }
   } catch (error: any) {
     console.error("Failed to save rental:", error);

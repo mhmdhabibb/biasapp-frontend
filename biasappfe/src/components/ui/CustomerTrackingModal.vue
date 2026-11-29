@@ -9,6 +9,7 @@ import type {
 import { buildClientFallbackTracking } from "@/utils/customerTrackingFallback";
 import { formatDateDDMMYYYY } from "@/utils/format";
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 const props = withDefaults(
   defineProps<{
@@ -30,6 +31,8 @@ const props = withDefaults(
     canEdit: false,
   },
 );
+
+const router = useRouter();
 
 const emit = defineEmits<{
   (e: "close"): void;
@@ -195,6 +198,16 @@ function formatRupiah(val: number | null | undefined): string {
   return "Rp " + Number(val).toLocaleString("id-ID");
 }
 
+
+function openActivityRef(act: TrackedActivityItem) {
+  if (act.relation_type === "service_report") {
+    router.push({ path: "/customer-service/service-reports", query: { q: act.ref_no || "" } });
+    emit("close");
+  } else if (act.relation_type === "delivery_order") {
+    router.push({ path: "/customer-service/service-requests", query: { tab: "delivery", q: act.ref_no || "" } });
+    emit("close");
+  }
+}
 function formatStatusLabel(status: string | null | undefined): string {
   if (!status) return "-";
   return status
@@ -752,7 +765,13 @@ const isComputerItem = computed(() => {
                         {{ act.relation_label }}
                       </span>
                       <div class="ref-no-row">
-                        <span class="ref-no">{{ act.ref_no || "-" }}</span>
+                        <a
+                          v-if="act.ref_no && (act.relation_type === 'service_report' || act.relation_type === 'delivery_order')"
+                          href="#"
+                          class="ref-no ref-no-link"
+                          @click.prevent="openActivityRef(act)"
+                        >{{ act.ref_no }}</a>
+                        <span v-else class="ref-no">{{ act.ref_no || "-" }}</span>
                         <span v-if="act.qty > 1 || targetKind === 'product'" class="qty-pill">
                           {{ act.qty }} qty
                         </span>
@@ -1308,6 +1327,12 @@ const isComputerItem = computed(() => {
   margin-top: 4px;
   flex-wrap: wrap;
 }
+.ref-no-link {
+  color: var(--color-primary, #2563eb);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ref-no-link:hover { opacity: 0.85; }
 .ref-no {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-weight: 600;

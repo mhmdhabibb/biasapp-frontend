@@ -467,6 +467,9 @@ async function handlePayment() {
       status: "paid",
     };
     await resources.update("sales", viewingItem.value.id as any, payload);
+    if (viewingItem.value) viewingItem.value.status = "paid";
+    const saleIdx = (data.value || []).findIndex((s: any) => String(s.id) === String(viewingItem.value?.id));
+    if (saleIdx >= 0) data.value[saleIdx] = { ...data.value[saleIdx], status: "paid" };
 
     if (!hasActiveDO(viewingItem.value)) {
       try {

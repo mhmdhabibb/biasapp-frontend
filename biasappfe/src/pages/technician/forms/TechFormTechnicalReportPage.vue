@@ -714,6 +714,8 @@ async function saveForm() {
 .qty-input { width: 100%; }
 .remove-sparepart { color: var(--color-danger); }
 .add-sparepart { width: 100%; margin-top: 12px; border-style: dashed; }
+.sig-pad-locked { opacity: 0.9; }
+.sig-lock-note { font-size: 12px; color: var(--color-text-muted); margin-top: 6px; }
 .form-hint { margin-top: 12px; color: var(--color-text-muted); font-size: var(--font-size-sm); }
 
 .form-loading {
@@ -838,7 +840,8 @@ async function saveForm() {
   border-color: #bbf7d0;
 }
 
-.sig-card-body {
+.sig-card-body { padding: 16px; display:flex; flex-direction:column; gap:14px; }
+.sig-card-body .form-group { margin-bottom: 0; }
   padding: 16px;
 }
 

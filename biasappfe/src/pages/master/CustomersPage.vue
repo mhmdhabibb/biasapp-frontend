@@ -272,7 +272,7 @@ function getItemTargets(item: any): HistoryTarget[] {
     const u = item.unit ? { ...(masterUnit || {}), ...item.unit, id: item.unit.id || masterUnit?.id || item.unit_id } : masterUnit
     if (u) {
       const uId = u.id || item.unit_id || (u.serial_no ? `sn_${u.serial_no}` : (u.model ? `model_${u.model}` : 'unknown'))
-      const label = `${u.model || u.name || 'Unit'}${u.serial_no ? ` (${u.serial_no})` : ''}`
+      const label = masterStore.formatUnitDisplayName ? masterStore.formatUnitDisplayName(u) : `${u.model || u.name || 'Unit'}${u.serial_no ? ` (${u.serial_no})` : ''}`
       targets.push({
         id: `unit_${uId}`,
         name: label,
@@ -295,7 +295,7 @@ function getItemTargets(item: any): HistoryTarget[] {
         if (pId) {
           targets.push({
             id: `prod_${pId}`,
-            name: p?.name || sp.item_name || 'Produk / Sparepart',
+            name: (p && masterStore.formatProductDisplayName ? masterStore.formatProductDisplayName(p) : (p?.name || sp.item_name || 'Produk / Sparepart')),
             kind: 'product',
             badge: 'Produk / Sparepart'
           })
@@ -753,9 +753,11 @@ async function handleHistoryPdf(item: any, mode: 'preview' | 'download') {
 
 function goToForm(item: any) {
   if (item._type === 'service') {
-    router.push(`/shared/service-reports/${item.id}`)
+    const reportNo = item.report_no || item.service_report_no || ''
+    router.push({ path: '/customer-service/service-reports', query: reportNo ? { q: reportNo } : undefined })
   } else {
-    router.push(`/technician/standalone-service-history/${item.id}`)
+    const doNo = item.do_number || ''
+    router.push({ path: '/customer-service/service-requests', query: { tab: 'delivery', ...(doNo ? { q: doNo } : {}) } })
   }
 }
 
@@ -1078,7 +1080,7 @@ function goToForm(item: any) {
                 <td style="padding: 10px 12px; white-space: nowrap;">{{ item.service_date || item.delivery_date ? new Date(item.service_date || item.delivery_date).toLocaleDateString('en-GB') : '-' }}</td>
                 <td style="padding: 10px 12px; font-weight: 500; white-space: nowrap;">
                   <a href="#" @click.prevent="goToForm(item)" style="color: var(--color-primary); text-decoration: underline;">
-                    {{ item._type === 'service' ? (item.report_no || 'Service Report') : 'Service History' }}
+                    {{ item._type === 'service' ? (item.report_no || item.service_report_no || 'Service Report') : (item.do_number || 'Service History') }}
                   </a>
                 </td>
                 <td style="padding: 10px 12px; white-space: nowrap;">

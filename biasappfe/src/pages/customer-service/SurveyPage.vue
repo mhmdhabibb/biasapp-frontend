@@ -28,7 +28,7 @@ const toast = useToast();
 const { currentUser } = useAuth();
 const { can } = usePermission();
 const router = useRouter();
-const { customers, units, technicians, jobOrders, findTechnician, ensureResourcesLoaded, formatUnitDisplayName } = useMasterStore();
+const { customers, units, technicians, jobOrders, deliveryOrders, findTechnician, ensureResourcesLoaded, formatUnitDisplayName } = useMasterStore();
 
 const columns: TableColumn[] = [
   { key: "survey_no", label: "Survey No" },
@@ -79,6 +79,35 @@ function openAssign(row: any) {
     instructions: jo?.instructions || row.remarks || "",
   };
   showAssignModal.value = true;
+}
+
+function canDecideSurvey(row: any) {
+  const st = String(row?.status || '').toLowerCase();
+  const result = String(row?.result || '').toLowerCase();
+  return st !== 'matched' && st !== 'cancelled' && result !== 'matched' && result !== 'not_matched' && (row?._hasFindings || st === 'completed' || !!row?.completed_at);
+}
+function isSurveyMatched(row: any) {
+  const st = String(row?.status || '').toLowerCase();
+  const result = String(row?.result || '').toLowerCase();
+  return st === 'matched' || result === 'matched';
+}
+function isSurveyNotMatched(row: any) {
+  const st = String(row?.status || '').toLowerCase();
+  const result = String(row?.result || '').toLowerCase();
+  return st === 'cancelled' || result === 'not_matched';
+}
+async function setSurveyDecision(row: any, matched: boolean) {
+  try {
+    await resources.surveys.update(String(row.id), {
+      status: matched ? 'matched' : 'cancelled',
+      result: matched ? 'matched' : 'not_matched',
+    });
+    toast.success(matched ? 'Survey ditandai cocok.' : 'Survey ditandai tidak cocok.');
+    window.dispatchEvent(new CustomEvent('bias:data-mutated'));
+    await fetchData(true);
+  } catch (e: any) {
+    toast.error('Gagal memperbarui status survey: ' + (e?.message || 'Error'));
+  }
 }
 
 async function handleAssignSubmit(payload: AssignSubmitPayload) {
@@ -569,35 +598,42 @@ onUnmounted(() => {
       </template>
       <template #actions="{ row }">
         <div class="action-buttons">
-        <button
-          v-if="row.status !== 'completed' && row.status !== 'matched' && row.status !== 'cancelled'"
-          class="action-btn"
-          style="color: var(--color-primary); border-color: transparent;"
-          :title="row.technician_id ? 'Re-assign Teknisi Survey' : 'Assign Teknisi Survey'"
-          @click="openAssign(row)"
-        >
-          <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-            <circle cx="8.5" cy="7" r="4"></circle>
-            <line x1="20" y1="8" x2="20" y2="14"></line>
-            <line x1="23" y1="11" x2="17" y2="11"></line>
-          </svg>
-        </button>
-        <!-- Tampilkan tombol Next dan Cancel hanya jika teknisi sudah selesai survey (status completed) atau survey belum ditugaskan ke teknisi -->
-        <template v-if="row.status === 'completed' || ((row.status === 'pending' || (!row.status && row.result === 'pending')) && (!row.technician_id || row._hasFindings || !!row.completed_at))">
-          <button class="action-btn btn-icon-only" type="button" aria-label="Buat Standalone" title="Buat Standalone Service" @click="handleNextSurvey(row)" style="color: var(--color-primary); border-color: transparent;">
+          <template v-if="canDecideSurvey(row)">
+            <button class="action-btn" title="Cocok" style="color:#16a34a;border-color:transparent;" @click="setSurveyDecision(row, true)">
+              <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+            <button class="action-btn" title="Tidak Cocok" style="color:#dc2626;border-color:transparent;" @click="setSurveyDecision(row, false)">
+              <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+          </template>
+
+          <button
+            v-if="isSurveyMatched(row)"
+            class="action-btn"
+            style="color: var(--color-primary); border-color: transparent;"
+            :title="row.technician_id ? 'Re-assign Teknisi Survey' : 'Assign Teknisi Survey'"
+            @click="openAssign(row)"
+          >
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="8.5" cy="7" r="4"></circle>
+              <line x1="20" y1="8" x2="20" y2="14"></line>
+              <line x1="23" y1="11" x2="17" y2="11"></line>
+            </svg>
+          </button>
+
+          <button
+            v-if="isSurveyMatched(row)"
+            class="action-btn btn-icon-only"
+            type="button"
+            aria-label="Buat Standalone"
+            title="Buat Standalone Service"
+            @click="handleNextSurvey(row)"
+            style="color: var(--color-primary); border-color: transparent;"
+          >
             <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Buat Standalone</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
           </button>
-          <button class="btn btn-sm btn-outline" title="Cancel Survey" @click="cancelSurvey(row)">
-            Cancel
-          </button>
-        </template>
-        <!-- Status matched: buat Standalone Service -->
-        <template v-else-if="row.status === 'matched' || row.result === 'matched'">
-          <button class="action-btn btn-icon-only" type="button" aria-label="Buat Standalone" title="Buat Standalone Service" @click="handleNextSurvey(row)" style="color: var(--color-primary); border-color: transparent;">
-            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Buat Standalone</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
-          </button>
-        </template>
+
         <button class="action-btn" title="Edit" @click="openEdit(row)">
           <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>

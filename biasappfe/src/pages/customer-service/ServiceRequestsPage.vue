@@ -70,6 +70,13 @@ type ServiceListTab = "internal" | "external" | "delivery" | "survey" | "warrant
 const serviceRequests = ref<any[]>([]);
 const showModal = ref(false);
 const listTab = ref<ServiceListTab>("internal");
+const deliverySearchQuery = ref("");
+const validTabs: ServiceListTab[] = ["internal", "external", "delivery", "survey", "warranty", "standalone"];
+watch(() => route.query.tab, (tab) => {
+  const t = String(tab || "") as ServiceListTab;
+  if (validTabs.includes(t)) listTab.value = t;
+  if (route.query.q) deliverySearchQuery.value = String(route.query.q);
+}, { immediate: true });
 const formTab = ref<"internal" | "external">("internal");
 const surveyTabRef = ref<any>(null);
 const warrantyTabRef = ref<any>(null);
@@ -1438,7 +1445,7 @@ onUnmounted(() => {
       </template>
     </DataTable>
 
-    <DeliveryMonitoringPage
+    <DeliveryMonitoringPage :initial-search="deliverySearchQuery"
       v-else-if="listTab === 'delivery'"
       embedded
       @count="deliveryCount = $event"

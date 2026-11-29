@@ -15,7 +15,7 @@ import { useResourcesStore } from '@/stores/resources.store'
 import { onMounted, ref, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
-const props = defineProps<{ embedded?: boolean }>()
+const props = defineProps<{ embedded?: boolean; initialSearch?: string }>()
 const emit = defineEmits<{ (e: 'count', count: number): void }>()
 
 const toast = useToast()
@@ -194,7 +194,7 @@ async function markDelivered(row: any) {
 <template>
   <div>
     <PageHeader v-if="!embedded" title="Delivery & Installation Monitoring" />
-    <DataTable :columns="columns" :data="deliveryOrders" search-placeholder="Search delivery..." :scrollable="false" class="dm-table">
+    <DataTable :initial-search="props.initialSearch || ''" :columns="columns" :data="deliveryOrders" search-placeholder="Search delivery..." :scrollable="false" class="dm-table">
       <template #cell-delivery_no="{ row }">
         <span class="do-no-cell">{{ row.delivery_no || row.do_number || '-' }}</span>
       </template>

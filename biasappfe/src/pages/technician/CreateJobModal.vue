@@ -124,7 +124,7 @@ async function submitJob() {
     // 2. If technician is assigned, create Job Order too
     if (form.technician_id && srId) {
       const joPayload = {
-        job_order_no: `JO-${Date.now().toString().slice(-6)}`,
+        job_order_no: `SR-${Date.now().toString().slice(-6)}`,
         service_request_id: srId,
         technician_id: form.technician_id,
         scheduled_date: new Date(form.scheduled_date).toISOString(),

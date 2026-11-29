@@ -448,11 +448,11 @@ function testedCompleteTableHtml(item: any): string {
     <table class="tested-table">
       <tr>
         <td class="tt-label">Tested</td>
-        <td class="tt-val">: ${item.is_tested ? "YES" : "NO"}</td>
+        <td class="tt-val">: ${(item.is_tested === true || item.is_tested === "true" || item.is_tested === 1) ? "YES" : "NO"}</td>
       </tr>
       <tr>
         <td class="tt-label">Complete</td>
-        <td class="tt-val">: ${item.is_completed ? "YES" : "NO"}</td>
+        <td class="tt-val">: ${(item.is_completed === true || item.is_completed === "true" || item.is_completed === 1) ? "YES" : "NO"}</td>
       </tr>
       <tr>
         <td class="tt-label">Time in</td>
@@ -647,7 +647,7 @@ function technicalReportBody(item: any, ctx: ReportCtx): string {
       <table class="meta-table">
         <tr>
           <td>PRODUCT TYPES : ${ctx.isComputer ? "Computer/Desktop" : ctx.isCopier ? "Photocopy" : "Printer / Non-Photocopy"}</td>
-          <td class="right-col">DATE : ${ctx.dateStr}</td>
+          <td class="right-col"></td>
         </tr>
      
       </table>
@@ -666,7 +666,7 @@ function technicalReportBody(item: any, ctx: ReportCtx): string {
         <tr><td class="label-col">Model/Type</td><td class="val-col"> ${ctx.modelName || "-"}</td></tr>
         <tr><td class="label-col">Serial Number</td><td class="val-col"> ${ctx.serialNo || "-"}</td></tr>
         <tr><td class="label-col" style="height: 50px;">Problem</td><td class="val-col"> ${formatMachineProblem(item) || "-"}</td></tr>
-        <tr><td class="label-col" style="height: 50px;">Repair Action</td><td class="val-col">${item.repair_action || item.action || "-"}</td></tr>
+        <tr><td class="label-col" style="height: 50px;">Repair Action</td><td class="val-col">${item.repair_action || item.action_taken || item.remarks || item.notes || "-"}</td></tr>
         <tr>
           <td class="label-col">Component Replacement</td>
           <td class="val-col"><div class="components-grid">${componentsGridHtml(item, ctx)}</div></td>
@@ -677,7 +677,7 @@ function technicalReportBody(item: any, ctx: ReportCtx): string {
             ${item.status === "in_progress" && item.next_sparepart ? "<br>&nbsp;&nbsp;Next Sparepart: " + item.next_sparepart : ""}
           </td>
         </tr>
-        <tr><td class="label-col" style="height: 40px;">Remarks</td><td class="val-col"> ${item.remarks || item.notes || "-"}</td></tr>
+        <tr><td class="label-col" style="height: 40px;">Remarks</td><td class="val-col"> ${item.remarks || item.notes || item.repair_action || item.action_taken || "-"}</td></tr>
       </table>
       <table class="bottom-table">
         <tr>
@@ -685,8 +685,8 @@ function technicalReportBody(item: any, ctx: ReportCtx): string {
             <div style="margin-bottom: 20px;">TESTED YES / NO</div>
           </td>
           <td>
-            <div class="kv"><div class="kv-k">Tested</div><div>: ${item.is_tested ? "YES" : "NO"}</div></div>
-            <div class="kv"><div class="kv-k">Complete</div><div>: ${item.is_completed ? "YES" : "NO"}</div></div>
+            <div class="kv"><div class="kv-k">Tested</div><div>: ${(item.is_tested === true || item.is_tested === "true" || item.is_tested === 1) ? "YES" : "NO"}</div></div>
+            <div class="kv"><div class="kv-k">Complete</div><div>: ${(item.is_completed === true || item.is_completed === "true" || item.is_completed === 1) ? "YES" : "NO"}</div></div>
             <div class="kv"><div class="kv-k">Time in</div><div>: ${fmtTime(item.time_in)}</div></div>
             <div class="kv"><div class="kv-k">Time Out</div><div>: ${fmtTime(item.time_out)}</div></div>
           </td>
@@ -709,7 +709,7 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
       <table class="meta-table">
         <tr>
           <td>SERVICE NO : ${serviceNo}</td>
-          <td class="right-col">DATE : ${ctx.dateStr}</td>
+          <td class="right-col"></td>
         </tr>
       </table>
       <div class="section-title">CUSTOMER DETAIL</div>
@@ -728,7 +728,7 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
         <tr><td class="label-col">Model/Type</td><td class="val-col">${ctx.modelName || "-"}</td></tr>
         <tr><td class="label-col">Serial Number</td><td class="val-col">${ctx.serialNo || "-"}</td></tr>
         <tr><td class="label-col" style="min-height: 38px;">Problem</td><td class="val-col">${formatMachineProblem(item) || "-"}</td></tr>
-        <tr><td class="label-col" style="min-height: 38px;">Remarks / Action</td><td class="val-col">${item.remarks || item.notes || item.action || item.repair_action || "-"}</td></tr>
+        <tr><td class="label-col" style="min-height: 38px;">Remarks / Action</td><td class="val-col">${item.remarks || item.notes || item.repair_action || item.action_taken || item.action || "-"}</td></tr>
       </table>
 
       <table class="bottom-table">
@@ -741,8 +741,8 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
           </td>
           <td style="width: 50%; padding: 0;">
             <table class="tested-table">
-              <tr><td class="tt-label">Tested</td><td class="tt-val">${item.is_tested ? "YES" : "NO"}</td></tr>
-              <tr><td class="tt-label">Complete</td><td class="tt-val">${item.is_completed ? "YES" : "NO"}</td></tr>
+              <tr><td class="tt-label">Tested</td><td class="tt-val">${(item.is_tested === true || item.is_tested === "true" || item.is_tested === 1) ? "YES" : "NO"}</td></tr>
+              <tr><td class="tt-label">Complete</td><td class="tt-val">${(item.is_completed === true || item.is_completed === "true" || item.is_completed === 1) ? "YES" : "NO"}</td></tr>
               <tr><td class="tt-label">Time In</td><td class="tt-val">${fmtTime(item.time_in)}</td></tr>
               <tr><td class="tt-label">Time Out</td><td class="tt-val">${fmtTime(item.time_out)}</td></tr>
             </table>
@@ -765,7 +765,7 @@ function copierServiceReportBody(item: any, ctx: ReportCtx): string {
       <table class="grid-table">
         <tr>
           <td colspan="2" class="text-center" style="width: 60%;">SERVICE REPORT</td>
-          <td colspan="2">DATE : ${ctx.dateStr}</td>
+          <td colspan="2"></td>
         </tr>
         <tr>
           <td style="width: 25%;" class="bg-black">COMPANY NAME :</td>
@@ -793,7 +793,7 @@ function copierServiceReportBody(item: any, ctx: ReportCtx): string {
           <td class="bg-black">SERIAL NUMBER</td>
           <td colspan="2" rowspan="13" style="vertical-align: top;">
             <div class="text-center" style="border-bottom: 1px solid #000; padding-bottom: 3px; margin-bottom: 3px;">REMARKS</div>
-            <div style="font-weight: normal;">${item.remarks || ""}</div>
+            <div style="font-weight: normal;">${item.remarks || item.repair_action || item.action_taken || item.notes || ""}</div>
           </td>
         </tr>
         <tr>
@@ -810,7 +810,7 @@ function copierServiceReportBody(item: any, ctx: ReportCtx): string {
           <td colspan="2" style="height: 60px; vertical-align: top; font-weight: normal;">${formatMachineProblem(item)}</td>
         </tr>
         <tr>
-          <td colspan="2" style="height: 40px; vertical-align: top; font-weight: normal;">${item.repair_action || ""}</td>
+          <td colspan="2" style="height: 40px; vertical-align: top; font-weight: normal;">${item.repair_action || item.action_taken || item.remarks || item.notes || ""}</td>
         </tr>
         <tr>
           <td colspan="2" style="padding: 0;">${testedCompleteTableHtml(item)}</td>

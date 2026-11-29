@@ -62,6 +62,7 @@ const {
   findUnitType,
   refresh,
   refreshInBackground,
+  refreshOnly,
   ensureResourcesLoaded,
   formatUnitDisplayName,
   formatProductDisplayName,
