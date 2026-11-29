@@ -26,6 +26,9 @@ const StandaloneServiceHistoryPage = defineAsyncComponent(
 const DeliveryMonitoringPage = defineAsyncComponent(
   () => import("@/pages/customer-service/DeliveryMonitoringPage.vue"),
 );
+const CopierReportsPage = defineAsyncComponent(
+  () => import("@/pages/customer-service/CopierReportsPage.vue"),
+);
 
 const toast = useToast();
 const { can } = usePermission();
@@ -66,12 +69,12 @@ const externalColumns: TableColumn[] = [
   { key: "_job_ref", label: "Job Ref", width: "130px" },
 ];
 
-type ServiceListTab = "internal" | "external" | "delivery" | "survey" | "warranty" | "standalone";
+type ServiceListTab = "internal" | "external" | "delivery" | "visit" | "survey" | "warranty" | "standalone";
 const serviceRequests = ref<any[]>([]);
 const showModal = ref(false);
 const listTab = ref<ServiceListTab>("internal");
 const deliverySearchQuery = ref("");
-const validTabs: ServiceListTab[] = ["internal", "external", "delivery", "survey", "warranty", "standalone"];
+const validTabs: ServiceListTab[] = ["internal", "external", "delivery", "visit", "survey", "warranty", "standalone"];
 watch(() => route.query.tab, (tab) => {
   const t = String(tab || "") as ServiceListTab;
   if (validTabs.includes(t)) listTab.value = t;
@@ -82,6 +85,7 @@ const surveyTabRef = ref<any>(null);
 const warrantyTabRef = ref<any>(null);
 const standaloneTabRef = ref<any>(null);
 const deliveryCount = ref<number | null>(null);
+const visitCount = ref<number | null>(null);
 const surveyCount = ref<number | null>(null);
 const warrantyCount = ref<number | null>(null);
 const standaloneCount = ref<number | null>(null);
@@ -92,6 +96,8 @@ const activeAddButtonLabel = computed(() => {
       return "Log Complaint (External)";
     case "delivery":
       return "Delivery & Installation";
+    case "visit":
+      return undefined;
     case "survey":
       return "Log Complaint (Survey)";
     case "warranty":
@@ -107,6 +113,8 @@ const activeAddPermission = computed(() => {
   switch (listTab.value) {
     case "delivery":
       return "delivery_order:create";
+    case "visit":
+      return undefined;
     case "survey":
       return "survey:create";
     case "warranty":
@@ -333,7 +341,7 @@ function newRequestNo(tab: "internal" | "external") {
   return tab === "external" ? `REQ-EXT-${suffix}` : `REQ-${suffix}`;
 }
 
-function resetCreateForm(tab: "internal" | "external" = listTab.value) {
+function resetCreateForm(tab: "internal" | "external" = listTab.value === "external" ? "external" : "internal") {
   formTab.value = tab;
   Object.assign(form, {
     request_no: newRequestNo(tab),
@@ -1216,6 +1224,16 @@ onUnmounted(() => {
         type="button"
         role="tab"
         class="sr-tab"
+        :class="{ 'sr-tab--active': listTab === 'visit' }"
+        :aria-selected="listTab === 'visit'"
+        @click="listTab = 'visit'"
+      >
+        Visit{{ visitCount !== null ? ` (${visitCount})` : "" }}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="sr-tab"
         :class="{ 'sr-tab--active': listTab === 'survey' }"
         :aria-selected="listTab === 'survey'"
         @click="listTab = 'survey'"
@@ -1450,6 +1468,12 @@ onUnmounted(() => {
       embedded
       @count="deliveryCount = $event"
     />
+    <div v-else-if="listTab === 'visit'" class="sr-embedded">
+      <CopierReportsPage
+        embedded
+        @count="visitCount = $event"
+      />
+    </div>
     <div v-else-if="listTab === 'survey'" class="sr-embedded">
       <SurveyPage
         ref="surveyTabRef"

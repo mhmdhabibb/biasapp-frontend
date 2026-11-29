@@ -1,23 +1,30 @@
 <script setup lang="ts">
 // @ts-nocheck
+import AssignTechnicianModal, { type AssignSubmitPayload } from '@/components/ui/AssignTechnicianModal.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import DataTable from '@/components/ui/DataTable.vue'
 import FormModal from '@/components/ui/FormModal.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useMasterStore } from '@/composables/useMasterStore'
+import { useAuth } from '@/composables/useAuth'
 import { usePermission } from '@/composables/usePermission'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/services/api'
 import { useResourcesStore } from '@/stores/resources.store'
 import type { TableColumn } from '@/types'
 import { isCopierReport } from '@/utils/copierReport'
+import { getJobMemberTechIds } from '@/utils/jobTechnician'
 import { printServiceReport } from '@/utils/printReport'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 
+const props = defineProps<{ embedded?: boolean }>()
+const emit = defineEmits<{ (e: 'count', count: number): void }>()
+
 const toast = useToast()
 const router = useRouter()
 const { can } = usePermission()
+const { currentUser } = useAuth()
 const route = useRoute()
 const { ensureResourcesLoaded } = useMasterStore()
 
@@ -27,6 +34,8 @@ onMounted(() => {
 
 const {
   serviceReports: data,
+  jobOrders,
+  technicians,
   customers,
   units,
   findCustomer,
@@ -48,6 +57,8 @@ const copierReports = computed(() =>
     ),
   ),
 )
+
+watch(() => copierReports.value.length, (n) => emit('count', n), { immediate: true })
 
 // Filter status untuk hide draft (visit belum di-assign teknisi).
 const statusFilter = ref<'all' | 'active' | 'draft'>('all')
@@ -88,6 +99,21 @@ function technicianName(id: any, row?: any): string {
   const t: any = findTechnician(id)
   if (t) return t.user?.name || t.name || '-'
   return row?.technician_name_copier || row?.technician_name || '-'
+}
+
+function findVisitJobForReport(row: any) {
+  const rid = String(row?.id || '')
+  const joid = String(row?.job_order_id || '')
+  return (jobOrders.value as any[]).find((j: any) => {
+    const jt = String(j.job_type || j.taskType || '').toLowerCase()
+    if (!['visit', 'meter_reading'].includes(jt)) return false
+    return (rid && String(j.service_report_id || '') === rid) || (joid && String(j.id || '') === joid)
+  }) || null
+}
+
+function isReportCompleted(row: any) {
+  const s = String(row?.status || '').toLowerCase()
+  return row?.is_completed || s === 'completed' || s === 'cancelled'
 }
 
 function isRunningTransaction(item: any): boolean {
@@ -220,6 +246,66 @@ const genIntervalMode = ref<'days' | 'hours'>('days')
 const genServiceDate = ref('')
 const genServiceTime = ref('09:00')
 
+const showAssignModal = ref(false)
+const assigningRow = ref<any>(null)
+const isAssigning = ref(false)
+const assignInitial = ref({
+  technician_id: '',
+  member_technician_ids: [] as string[],
+  scheduled_date: '',
+  instructions: '',
+})
+
+function openAssign(row: any) {
+  assigningRow.value = row
+  const jo = findVisitJobForReport(row)
+  assignInitial.value = {
+    technician_id: (row.technician_id || jo?.technician_id) ? String(row.technician_id || jo?.technician_id) : '',
+    member_technician_ids: jo ? getJobMemberTechIds(jo) : [],
+    scheduled_date: jo?.scheduled_date || row.service_date || '',
+    instructions: jo?.instructions || row.machine_problem || row.repair_action || '',
+  }
+  showAssignModal.value = true
+}
+
+async function handleAssignSubmit(payload: AssignSubmitPayload) {
+  if (!assigningRow.value) return
+  isAssigning.value = true
+  try {
+    const row = assigningRow.value
+    const existingJO = findVisitJobForReport(row)
+    const assignerName = currentUser.value?.name || 'Admin/CS'
+    const scheduled = new Date(payload.scheduled_date || Date.now())
+    if (!existingJO) {
+      toast.error('Job order visit belum ditemukan untuk report ini.')
+      return
+    }
+
+    await api.patch(`/job-orders/${existingJO.id}`, {
+      technician_id: payload.technician_id,
+      member_technician_ids: payload.member_technician_ids,
+      scheduled_date: scheduled.toISOString(),
+      status: 'scheduled',
+      assigner_name: assignerName,
+      instructions: payload.instructions,
+    })
+
+    await api.patch(`/service-reports/${row.id}`, {
+      technician_id: payload.technician_id,
+      service_date: scheduled.toISOString(),
+    }).catch(() => {})
+
+    toast.success(existingJO.technician_id ? 'Teknisi visit berhasil diperbarui.' : 'Teknisi visit berhasil di-assign.')
+    showAssignModal.value = false
+    assigningRow.value = null
+    await refreshInBackground()
+  } catch (err: any) {
+    toast.error(toast.fromError(err, 'Gagal assign teknisi visit.'))
+  } finally {
+    isAssigning.value = false
+  }
+}
+
 const minAllowedDate = computed(() => {
   if (!genMonth.value) return ''
   return `${genMonth.value}-25`
@@ -347,7 +433,7 @@ async function handleDelete() {
 
 <template>
   <div>
-    <PageHeader title="Copier Reports" permission="service_report:read">
+    <PageHeader v-if="!props.embedded" title="Copier Reports" permission="service_report:read">
       <template #actions>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <input
@@ -421,19 +507,24 @@ async function handleDelete() {
       </template>
     </PageHeader>
 
-    <div class="info-alert mb-4">
+    <div v-if="!props.embedded" class="info-alert mb-4">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="10" />
         <line x1="12" y1="16" x2="12" y2="12" />
         <line x1="12" y1="8" x2="12.01" y2="8" />
       </svg>
-      <span>Visit copier di-generate otomatis saat rental pertama kali dibuat (status <b>draft</b>) dan dapat langsung di-assign teknisi (Kepala &amp; Anggota) melalui tombol <b>Assign</b> di halaman ini. Setelah teknisi isi &amp; submit, otomatis di-generate draft visit bulan berikutnya.</span>
+      <span>Visit copier di-generate otomatis saat rental pertama kali dibuat (status <b>draft</b>) dan dapat langsung di-assign/re-assign teknisi (Kepala &amp; Anggota) melalui tombol <b>Assign</b> di halaman ini. Setelah teknisi isi &amp; submit, otomatis di-generate draft visit bulan berikutnya.</span>
     </div>
 
-    <div style="display: flex; gap: 8px; margin-bottom: 16px;">
+    <div style="display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; align-items: center;">
       <button class="btn btn-sm" :class="statusFilter === 'all' ? 'btn-primary' : 'btn-outline'" @click="statusFilter = 'all'">All ({{ copierReports.length }})</button>
       <button class="btn btn-sm" :class="statusFilter === 'active' ? 'btn-primary' : 'btn-outline'" @click="statusFilter = 'active'">Active ({{ copierReports.filter((r: any) => r.status !== 'draft').length }})</button>
       <button class="btn btn-sm" :class="statusFilter === 'draft' ? 'btn-primary' : 'btn-outline'" @click="statusFilter = 'draft'">Draft ({{ copierReports.filter((r: any) => r.status === 'draft').length }})</button>
+      <template v-if="props.embedded && can('service_report:create')">
+        <span style="margin-left: auto; font-size: 12px; color: var(--color-text-muted);">Generate visit:</span>
+        <input v-model="genMonth" type="month" class="form-input" style="width: auto; padding: 4px 8px; font-size: 12px;" />
+        <button type="button" class="btn btn-outline btn-sm" :disabled="isGenerating" @click="handleGenerate">{{ isGenerating ? 'Generating...' : 'Generate' }}</button>
+      </template>
     </div>
 
     <DataTable
@@ -462,6 +553,20 @@ async function handleDelete() {
       </template>
       <template #actions="{ row }">
         <div style="display: flex; align-items: center; gap: 6px;">
+          <button
+            v-if="(can('service_report:update') || can('job_order:create')) && !isReportCompleted(row) && findVisitJobForReport(row)"
+            class="action-btn action-btn--edit"
+            :title="row.technician_id ? 'Re-assign teknisi' : 'Assign teknisi'"
+            style="color: var(--color-primary); width: 36px; height: 36px;"
+            @click="openAssign(row)"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="8.5" cy="7" r="4" />
+              <line x1="20" y1="8" x2="20" y2="14" />
+              <line x1="23" y1="11" x2="17" y2="11" />
+            </svg>
+          </button>
           <button
             v-if="can('service_report:read')"
             class="action-btn action-btn--edit"
@@ -515,6 +620,26 @@ async function handleDelete() {
         </div>
       </template>
     </DataTable>
+
+    <AssignTechnicianModal
+      :open="showAssignModal"
+      title="Assign Teknisi Visit Copier"
+      :summary-lines="assigningRow ? [
+        { label: 'Report', value: assigningRow.report_no || '-' },
+        { label: 'Customer', value: customerName(assigningRow.customer_id) },
+        { label: 'Unit', value: unitName(assigningRow.unit_id, assigningRow) },
+      ] : []"
+      :technicians="technicians"
+      :initial-lead-id="assignInitial.technician_id"
+      :initial-member-ids="assignInitial.member_technician_ids"
+      :initial-scheduled-date="assignInitial.scheduled_date"
+      :initial-instructions="assignInitial.instructions"
+      :show-instructions="true"
+      :loading="isAssigning"
+      submit-label="Simpan Assignment"
+      @close="showAssignModal = false; assigningRow = null"
+      @submit="handleAssignSubmit"
+    />
 
     <FormModal :open="showDetail" :title="detailItem ? `Copier Report ${detailItem.report_no}` : 'Copier Report'" max-width="560px" @close="showDetail = false">
       <template v-if="detailItem">
