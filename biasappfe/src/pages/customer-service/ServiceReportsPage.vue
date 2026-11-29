@@ -1365,7 +1365,9 @@ function printTable() {
       <template #cell-service_type="{ value }">
         <span style="text-transform: capitalize; font-weight: 500;">{{ value || '-' }}</span>
       </template>
-      <template #cell-technician_id="{ value }">{{ technicianName(value) }}</template>
+      <template #cell-technician_id="{ value, row }">
+        {{ row?.technician?.user?.name || row?.technician?.name || row?.technician_name || row?.technician_name_technical || technicianName(value) }}
+      </template>
       <template #cell-service_date="{ value }">{{ value ? new Date(value).toLocaleDateString('en-GB') : '-' }}</template>
       <template #cell-status="{ value }">
         <span :class="value === 'open' || value === 'pending' ? 'badge badge-warning' : value === 'in_progress' ? 'badge badge-info' : value === 'completed' ? 'badge badge-success' : 'badge badge-neutral'">

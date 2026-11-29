@@ -544,7 +544,7 @@ async function saveForm() {
             <input v-model.number="sp.qty" type="number" class="form-input qty-input" min="1" placeholder="Qty">
           </div>
         </div>
-        <button type="button" class="btn btn-outline add-sparepart" @click="form.spareparts.push({ mode: 'db', product_id: '', item_name: '', qty: 1 })">
+        <button type="button" class="btn btn-outline add-sparepart" @click="form.spareparts.push({ mode: 'db', product_id: '', item_name: '', qty: 1, notes: '' })">
           + Add Sparepart
         </button>
         <p v-if="form.spareparts.length === 0" class="form-hint">No sparepart request? Leave empty.</p>

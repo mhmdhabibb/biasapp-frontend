@@ -579,7 +579,7 @@ onUnmounted(() => {
         >
           {{
             value === 'matched'
-              ? 'Cocok (Matched)'
+              ? 'Cocok'
               : value === 'cancelled'
                 ? 'Batal'
                 : value === 'in_progress'
