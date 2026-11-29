@@ -842,8 +842,6 @@ async function saveForm() {
 
 .sig-card-body { padding: 16px; display:flex; flex-direction:column; gap:14px; }
 .sig-card-body .form-group { margin-bottom: 0; }
-  padding: 16px;
-}
 
 .input-with-icon {
   position: relative;
