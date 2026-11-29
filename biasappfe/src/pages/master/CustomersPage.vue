@@ -560,7 +560,7 @@ const customerItems = computed<CustomerItemEntry[]>(() => {
         targetId,
         date: d.delivery_date || d.created_at || '',
         category: 'purchased',
-        categoryLabel: 'First Installation',
+        categoryLabel: d.do_type === 'service' ? 'First Installation (Standalone)' : 'First Installation',
         refNo: d.do_number || d.delivery_no || `DO-${d.id}`,
         itemKind: isUnit ? 'unit' : 'product',
         itemKindLabel: isUnit ? 'Unit / Mesin' : 'Produk / Consumable',

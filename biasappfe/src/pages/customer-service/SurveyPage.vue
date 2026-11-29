@@ -407,6 +407,7 @@ async function handleNextSurvey(item: any) {
         model: unit?.model || unit?.name || item.recommended_model || "",
         serial_no: unit?.serial_no || "",
         description: item.recommended_model ? `Rekomendasi survey: ${item.recommended_model}` : "",
+        is_first_installation: true,
       }];
     }
     const created: any = await resources.deliveryOrders.create(doPayload);
