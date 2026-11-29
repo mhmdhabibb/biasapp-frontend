@@ -387,8 +387,10 @@ export function useNavigationMenu() {
             // 5. Superadmin-only items (e.g. System Settings)
             if ((item as any).superadminOnly && !isSuperadmin.value) return false;
 
-            // 6. Role-restricted items (technician menu): role decides, no permission checks
-            if (item.roles) return item.roles.includes(role);
+            // 6. Role-restricted items: keep the role restriction, but do NOT
+            //    skip the `<key>:view` permission check below. Role + view
+            //    permission together decide visibility.
+            if (item.roles && !item.roles.includes(role)) return false;
 
             const permissions = currentUser.value?.permissions || [];
 
@@ -400,8 +402,8 @@ export function useNavigationMenu() {
 
             // 7. Everything else is dynamic: visibility follows the role's live
             //    `<key>:view` permissions (see router/permission-map.ts).
-            //    `read` alone never opens a menu.
-            if (!canView(routeName, permissions)) return false;
+            //    `read` alone never opens a menu. Superadmin bypasses.
+            if (!canView(routeName, permissions, isSuperadmin.value ? "admin" : role)) return false;
 
             // Respect a deactivated module that owns this permission key.
             const permKeys = permissionKeysFor(routeName) || [];

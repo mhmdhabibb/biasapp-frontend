@@ -7,16 +7,17 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import HardDeleteDialog from '@/components/ui/HardDeleteDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useHardDelete } from '@/composables/useHardDelete'
+import { useModules } from '@/composables/useModules'
 import { resources } from '@/services/resource.service'
 import type { TableColumn, Module } from '@/types'
 
 const toast = useToast()
-const data = ref<Module[]>([])
+// Shared module store: mutations propagate instantly to the sidebar menu gating.
+const { modules: data, fetchModules, addModule, updateModule, removeModule } = useModules()
 
 async function fetchData() {
   try {
-    const res = await resources.modules.list()
-    data.value = res.data as any
+    await fetchModules()
   } catch (error) {
     console.error('Failed to fetch modules:', error)
     toast.error('Failed to fetch module data: ' + ((error as any).message || 'Error'))
@@ -52,11 +53,10 @@ async function handleSubmit() {
   if (!form.name.trim()) return
   try {
     if (editingItem.value) {
-      await resources.modules.update(String(editingItem.value.id), form)
+      await updateModule(String(editingItem.value.id), form)
     } else {
-      await resources.modules.create(form)
+      await addModule(form as Module)
     }
-    await fetchData()
     showModal.value = false
     toast.success(editingItem.value ? 'Module updated successfully!' : 'Module saved successfully!')
   } catch (error) {
@@ -65,15 +65,14 @@ async function handleSubmit() {
   }
 }
 
-const hardDelete = useHardDelete((id: string) => resources.modules.hardRemove(id), fetchData)
+const hardDelete = useHardDelete((id: string) => resources.modules.hardRemove(id).then(() => fetchData()), fetchData)
 
 function openDelete(item: Module) { deletingItem.value = item; showConfirm.value = true }
 
 async function handleDelete() {
   if (deletingItem.value) {
     try {
-      await resources.modules.remove(String(deletingItem.value.id))
-      await fetchData()
+      await removeModule(String(deletingItem.value.id))
       toast.success('Module deleted successfully!')
     } catch (error) {
       console.error('Failed to delete module:', error)

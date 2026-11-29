@@ -585,8 +585,8 @@ onUnmounted(() => {
         </button>
         <!-- Tampilkan tombol Next dan Cancel hanya jika teknisi sudah selesai survey (status completed) atau survey belum ditugaskan ke teknisi -->
         <template v-if="row.status === 'completed' || ((row.status === 'pending' || (!row.status && row.result === 'pending')) && (!row.technician_id || row._hasFindings || !!row.completed_at))">
-          <button class="btn btn-sm btn-primary" title="Buat Standalone Service" @click="handleNextSurvey(row)">
-            Buat Standalone
+          <button class="action-btn btn-icon-only" type="button" aria-label="Buat Standalone" title="Buat Standalone Service" @click="handleNextSurvey(row)" style="color: var(--color-primary); border-color: transparent;">
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Buat Standalone</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
           </button>
           <button class="btn btn-sm btn-outline" title="Cancel Survey" @click="cancelSurvey(row)">
             Cancel
@@ -594,8 +594,8 @@ onUnmounted(() => {
         </template>
         <!-- Status matched: buat Standalone Service -->
         <template v-else-if="row.status === 'matched' || row.result === 'matched'">
-          <button class="btn btn-sm btn-primary" title="Buat Standalone Service" @click="handleNextSurvey(row)">
-            Buat Standalone
+          <button class="action-btn btn-icon-only" type="button" aria-label="Buat Standalone" title="Buat Standalone Service" @click="handleNextSurvey(row)" style="color: var(--color-primary); border-color: transparent;">
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Buat Standalone</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
           </button>
         </template>
         <button class="action-btn" title="Edit" @click="openEdit(row)">
@@ -884,7 +884,7 @@ onUnmounted(() => {
 <style scoped>
 .mt-3 { margin-top: 1rem; }
 .responsive-flex { display: flex; gap: 12px; }
-.action-buttons { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.action-buttons { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; white-space: nowrap; }
 .action-btn--sm { width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 640px) {
   .responsive-flex { flex-direction: column; }

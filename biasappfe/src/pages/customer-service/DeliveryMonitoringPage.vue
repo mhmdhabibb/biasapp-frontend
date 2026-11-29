@@ -35,8 +35,8 @@ watch(() => (deliveryOrders.value as any[]).length, (n) => emit('count', n), { i
 const columns: TableColumn[] = [
   { key: 'delivery_no', label: 'DO No', width: '170px' },
   { key: 'customer_id', label: 'Customer', minWidth: '180px', wrap: true },
-  { key: 'contract_item_id', label: 'Ref', width: '130px' },
   { key: 'assigned_to', label: 'Teknisi', width: '170px' },
+
   { key: 'delivery_date', label: 'Date', width: '110px' },
   { key: 'status', label: 'Status', width: '110px' },
 ]

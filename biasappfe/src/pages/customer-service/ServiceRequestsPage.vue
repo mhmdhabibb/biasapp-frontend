@@ -350,6 +350,24 @@ watch(formTab, (tab) => {
   form.unit_ids = [];
 });
 
+// Proof that a request's product was bought from another shop (external_purchase):
+// brand + model + serial + note + source type, shown in the icon tooltip.
+function externalPurchaseProof(row: any): string {
+  const parts = [row?.external_brand, row?.external_model].filter(Boolean);
+  const unit = parts.length > 0 ? parts.join(" ") : null;
+  const sn = row?.external_serial_no ? `SN: ${row.external_serial_no}` : null;
+  const note = row?.external_note ? String(row.external_note) : null;
+  return [
+    "Beli Toko Lain",
+    "Unit dibeli dari toko lain (service di tempat kita)",
+    unit,
+    sn,
+    note,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function externalUnitLabel(row: any): string {
   if (!row?.is_external) return "-";
   const parts = [row.external_brand, row.external_model].filter(Boolean);
@@ -1103,13 +1121,53 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div>
+  <div class="sr-page">
     <PageHeader
       title="Service Request Management"
       :button-label="activeAddButtonLabel"
       :permission="activeAddPermission"
       @add="openAdd"
-    />
+    >
+      <!-- Tombol Export PDF/Excel sebaris dengan Log Complaint (#actions), tidak di bawah tab menu -->
+      <template #actions>
+        <template v-if="listTab === 'standalone'">
+          <button
+            type="button"
+            class="btn btn-outline btn-header-action"
+            @click="standaloneTabRef?.exportPdf?.()"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+            Export PDF
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-header-action"
+            @click="standaloneTabRef?.exportExcel?.()"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="17"></line><line x1="16" y1="13" x2="8" y2="17"></line></svg>
+            Export Excel
+          </button>
+        </template>
+        <template v-if="listTab === 'warranty'">
+          <button
+            type="button"
+            class="btn btn-outline btn-header-action"
+            @click="warrantyTabRef?.exportToPdf?.()"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+            Export PDF
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-header-action"
+            @click="warrantyTabRef?.exportToExcel?.()"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="17"></line><line x1="16" y1="13" x2="8" y2="17"></line></svg>
+            Export Excel
+          </button>
+        </template>
+      </template>
+    </PageHeader>
 
     <div
       class="sr-tabs sr-tabs--page"
@@ -1206,13 +1264,56 @@ onUnmounted(() => {
       <template #cell-request_no="{ value, row }">
         <div class="req-no-cell">
           <span class="mono">{{ value }}</span>
-          <div v-if="row?.is_external" class="req-badges">
-            <span class="unit-source-badge badge-external" title="Unit di luar milik perusahaan">Eksternal</span>
-            <span
-              class="unit-source-badge"
-              :class="(row?.external_type || 'legacy_rental') === 'external_purchase' ? 'badge-outside' : 'badge-running'"
-            >{{ (row?.external_type || "legacy_rental") === "external_purchase" ? "Beli Toko Lain" : "Rental Lama" }}</span>
-          </div>
+        <div v-if="row?.is_external" class="req-badges">
+          <!-- Beli Toko Lain: ikon saja (hemat ruang), bukti produk beli toko lain ada di tooltip -->
+          <span
+            v-if="(row?.external_type || 'legacy_rental') === 'external_purchase'"
+            class="unit-source-badge badge-outside badge-icon"
+            role="img"
+            aria-label="Beli Toko Lain"
+            :title="externalPurchaseProof(row)"
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 9l1.2-5h15.6L21 9" />
+              <path d="M4 9v11h16V9" />
+              <path d="M9 20v-6h6v6" />
+              <path d="M3 9a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0" />
+            </svg>
+          </span>
+          <!-- Rental Lama (legacy_rental): ikon saja (satu baris), produknya bukan beli toko lain -->
+          <span
+            v-else
+            class="unit-source-badge badge-running badge-icon"
+            role="img"
+            aria-label="Rental Lama"
+            title="Rental Lama — unit rental yang sudah berjalan sebelum ada sistem (bukan produk beli toko lain)"
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+          </span>
+        </div>
         </div>
       </template>
       <template #cell-status="{ value }">
@@ -1342,24 +1443,26 @@ onUnmounted(() => {
       embedded
       @count="deliveryCount = $event"
     />
-    <SurveyPage
-      v-else-if="listTab === 'survey'"
-      ref="surveyTabRef"
-      embedded
-      @count="surveyCount = $event"
-    />
+    <div v-else-if="listTab === 'survey'" class="sr-embedded">
+      <SurveyPage
+        ref="surveyTabRef"
+        embedded
+        @count="surveyCount = $event"
+      />
+    </div>
     <MaintenanceSchedulesPage
       v-else-if="listTab === 'warranty'"
       ref="warrantyTabRef"
       embedded
       @count="warrantyCount = $event"
     />
-    <StandaloneServiceHistoryPage
-      v-else-if="listTab === 'standalone'"
-      ref="standaloneTabRef"
-      embedded
-      @count="standaloneCount = $event"
-    />
+    <div v-else-if="listTab === 'standalone'" class="sr-embedded">
+      <StandaloneServiceHistoryPage
+        ref="standaloneTabRef"
+        embedded
+        @count="standaloneCount = $event"
+      />
+    </div>
 
     <FormModal
       :open="showRequestDetailModal"
@@ -1958,6 +2061,63 @@ onUnmounted(() => {
   color: #fff;
 }
 
+/* Satu baris + tidak ada scroll kanan/kiri */
+.sr-page {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.sr-page :deep(.table-scroll) {
+  overflow-x: hidden !important;
+  min-width: 0 !important;
+}
+.sr-page :deep(.data-table) {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed;
+}
+.sr-page :deep(.req-no-cell) {
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.sr-page :deep(.req-no-cell .mono) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+/* Survey & Stand Alone tabs: tidak boleh ada scroll ke kanan; konten menyesuaikan lebar */
+.sr-embedded {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+}
+.sr-embedded :deep(.table-scroll) {
+  overflow-x: hidden !important;
+  min-width: 0 !important;
+}
+.sr-embedded :deep(.data-table) {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed;
+}
+.sr-embedded :deep(.standalone-table-card) {
+  overflow-x: hidden !important;
+  min-width: 0 !important;
+}
+.sr-embedded :deep(table) {
+  max-width: 100%;
+}
+.sr-embedded :deep(th),
+.sr-embedded :deep(td) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .sr-tabs--modal {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2004,18 +2164,32 @@ onUnmounted(() => {
   margin-bottom: 8px;
 }
 
-.req-no-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.req-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.req-no-cell { display: inline-flex; flex-direction: row; flex-wrap: nowrap; gap: 6px; align-items: center; white-space: nowrap; min-width: 0; max-width: 100%; overflow: hidden; }
+.req-no-cell .mono { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
+.req-badges { display: inline-flex; flex-wrap: nowrap; gap: 4px; align-items: center; flex-shrink: 0; }
 .badge-external { background: #fef3c7; color: #92400e; }
 .badge-running { background: #dbeafe; color: #1d4ed8; }
 .badge-outside { background: #fce7f3; color: #be185d; }
 .unit-source-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.badge-icon { padding: 3px; line-height: 1; cursor: help; flex-shrink: 0; }
 .external-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .external-toolbar__label { font-size: 12px; font-weight: 600; color: var(--color-text-muted); white-space: nowrap; }
 .external-toolbar__select { min-width: 220px; height: 36px; padding: 0 10px; font-size: 13px; border-radius: 6px; }
 @media (max-width: 768px) {
   .external-toolbar { width: 100%; }
   .external-toolbar__select { width: 100%; min-width: 0; }
+
+  /* Responsif semua device: tabel menyesuaikan lebar, no scroll kanan/kiri */
+  .sr-page :deep(.table-scroll) { overflow-x: hidden !important; min-width: 0 !important; }
+  .sr-page :deep(.data-table) { width: 100% !important; min-width: 0 !important; table-layout: fixed; }
+  .sr-page :deep(.data-table th),
+  .sr-page :deep(.data-table td) {
+    padding: 8px 6px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .sr-page :deep(.data-table .td-actions) { white-space: normal; }
 }
 
 .badge-sale {

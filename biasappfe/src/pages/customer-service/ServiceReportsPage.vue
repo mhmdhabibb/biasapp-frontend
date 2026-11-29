@@ -1287,20 +1287,17 @@ function printTable() {
 </script>
 
 <template>
-  <div>
+  <div class="sr-page">
     <PageHeader title="Service Reports" s>
       <template #actions>
-        <button v-if="activeTab === 'service'" class="btn btn-outline" @click="exportToExcel">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-          Export Excel
+        <button v-if="activeTab === 'service'" class="btn btn-outline btn-icon-only" type="button" aria-label="Export Excel" title="Export Excel" @click="exportToExcel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
         </button>
-        <button v-if="activeTab === 'service'" class="btn btn-outline" @click="openPrintModal(null)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 6px;"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-          Print / PDF
+        <button v-if="activeTab === 'service'" class="btn btn-outline btn-icon-only" type="button" aria-label="Print / PDF" title="Print / PDF" @click="openPrintModal(null)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
         </button>
-        <button v-if="activeTab === 'service' || activeTab === 'delivery'" class="btn btn-outline" @click="printPhotoDokumentasi(activeTab === 'service' ? serviceOnlyReports : deliveryHistories)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 6px;"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-          Photo Dokumentasi
+        <button v-if="activeTab === 'service' || activeTab === 'delivery'" class="btn btn-outline btn-icon-only" type="button" aria-label="Photo Dokumentasi" title="Photo Dokumentasi" @click="printPhotoDokumentasi(activeTab === 'service' ? serviceOnlyReports : deliveryHistories)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
         </button>
       </template>
     </PageHeader>
@@ -1321,8 +1318,8 @@ function printTable() {
         <label class="filter-label">Status</label>
         <CustomSelect v-model="statusFilter" :options="statusFilterOptions" class="form-select filter-input" />
       </div>
-      <button v-if="customerFilter || statusFilter || serviceTypeFilter || doTypeFilter" type="button" class="btn btn-outline btn-sm filter-reset-btn" @click="customerFilter = ''; statusFilter = ''; serviceTypeFilter = ''; doTypeFilter = ''">
-        Reset Filter
+      <button v-if="customerFilter || statusFilter || serviceTypeFilter || doTypeFilter" type="button" class="btn btn-outline btn-sm filter-reset-btn btn-icon-only" aria-label="Reset Filter" title="Reset Filter" @click="customerFilter = ''; statusFilter = ''; serviceTypeFilter = ''; doTypeFilter = ''">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
       </button>
     </div>
     <div style="display: flex; gap: 8px; margin-bottom: 12px;">
@@ -1458,9 +1455,15 @@ function printTable() {
       </template>
       <template #cell-actions="{ row }">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <button v-if="row.status === 'pending' && can('purchase_order:create')" class="btn btn-sm btn-primary"
-            :disabled="creatingId !== null" @click="openCreatePOModal(row)">
-            {{ creatingId === row.id ? 'Creating...' : 'Create PO' }}
+          <button v-if="row.status === 'pending' && can('purchase_order:create')" class="action-btn btn-icon-only"
+            :class="{ 'is-processing': creatingId === row.id }"
+            :disabled="creatingId !== null"
+            :aria-busy="creatingId === row.id"
+            :aria-label="creatingId === row.id ? 'Processing' : 'Create PO'"
+            :title="creatingId === row.id ? 'Processing' : 'Create PO'"
+            @click="openCreatePOModal(row)"
+            style="color: var(--color-primary); border-color: transparent;">
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>{{ creatingId === row.id ? 'Processing' : 'Create PO' }}</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
           </button>
           <template v-else>
             <span class="text-muted text-sm">Processed</span>
@@ -1678,7 +1681,7 @@ function printTable() {
     <!-- DO Detail Modal -->
     <FormModal :open="showDoDetail" :title="doDetailItem ? `Detail ${doDetailItem.do_number}` : 'Detail Delivery Order'" max-width="820px" @close="showDoDetail = false">
       <template v-if="doDetailItem">
-        <div style="display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--color-border-light); padding-bottom: 8px; overflow-x: auto;">
+        <div style="display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--color-border-light); padding-bottom: 8px; overflow-x: hidden; flex-wrap: wrap;">
           <button class="btn btn-sm" :class="doDetailTab === 'info' ? 'btn-primary' : 'btn-outline'" @click="doDetailTab = 'info'">DO Info</button>
           <button class="btn btn-sm" :class="doDetailTab === 'items' ? 'btn-primary' : 'btn-outline'" @click="doDetailTab = 'items'">Items & Photos</button>
           <button class="btn btn-sm" :class="doDetailTab === 'signatures' ? 'btn-primary' : 'btn-outline'" @click="doDetailTab = 'signatures'">Signatures</button>
@@ -2460,6 +2463,157 @@ function printTable() {
 .filter-reset-btn {
   margin-bottom: 2px;
 }
+
+/* Tidak ada scroll kanan/kiri; konten menyesuaikan lebar */
+.sr-page {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.sr-page :deep(.table-scroll) {
+  overflow-x: hidden !important;
+  min-width: 0 !important;
+}
+.sr-page :deep(.data-table) {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed;
+}
+.sr-page :deep(.data-table) th,
+.sr-page :deep(.data-table) td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.sr-page :deep(.detail-items-table-wrap) {
+  overflow-x: hidden !important;
+  min-width: 0 !important;
+}
+.sr-page :deep(.detail-items-table) {
+  table-layout: fixed;
+  width: 100%;
+}
+.sr-page :deep(.filter-bar) {
+  flex-wrap: wrap;
+}
+
+/* Tombol ikon saja, satu baris */
+.btn-icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  flex-shrink: 0;
+  line-height: 1;
+}
+.btn-icon-only svg {
+  display: block;
+}
+.is-processing {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+/* Responsive: tabel menyesuaikan lebar, tidak ada scroll kanan/kiri */
+.sr-page :deep(.table-scroll) {
+  max-width: 100%;
+}
+.sr-page :deep(.data-table) {
+  max-width: 100%;
+}
+
+@media (max-width: 768px) {
+  .sr-page :deep(.data-table) {
+    display: block;
+    width: 100% !important;
+    table-layout: auto !important;
+    border: 0;
+  }
+  .sr-page :deep(.data-table thead) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .sr-page :deep(.data-table tbody),
+  .sr-page :deep(.data-table tr) {
+    display: block;
+    width: 100%;
+  }
+  .sr-page :deep(.data-table tr) {
+    margin-bottom: 12px;
+    border: 1px solid var(--color-border-light);
+    border-radius: 10px;
+    background: var(--color-surface, #fff);
+    padding: 8px 12px;
+    overflow: hidden;
+  }
+  .sr-page :deep(.data-table td) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto !important;
+    min-width: 0 !important;
+    border: 0;
+    border-bottom: 1px solid var(--color-border-light);
+    padding: 9px 4px;
+    text-align: right;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-height: 34px;
+  }
+  .sr-page :deep(.data-table td::before) {
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--color-text-muted);
+    text-align: left;
+    flex-shrink: 0;
+    max-width: 48%;
+    margin-right: auto;
+  }
+  .sr-page :deep(.data-table td:last-child) {
+    border-bottom: 0;
+  }
+  .sr-page :deep(.data-table .td-num),
+  .sr-page :deep(.data-table .td-checkbox) {
+    /* keep numbering/checkbox but compact */
+  }
+  .sr-page :deep(.data-table .td-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .sr-page :deep(.data-table .td-actions::before) {
+    content: "Actions";
+    margin-right: auto;
+  }
+  .sr-page :deep(.data-table .td-num::before),
+  .sr-page :deep(.data-table .td-checkbox::before) {
+    display: none;
+  }
+  .sr-page :deep(.data-table .cell-nowrap) {
+    white-space: normal;
+  }
+  .sr-page :deep(.data-table .table-scroll) {
+    overflow-x: hidden !important;
+  }
+}
+.sr-page :deep(.page-header .page-header-leading) {
+  min-width: 0;
+}
+.sr-page :deep(.page-header) > :nth-child(2),
+.sr-page :deep(.page-header .actions) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+}
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2542,7 +2696,7 @@ function printTable() {
   font-weight: 600;
 }
 .detail-items-table-wrap {
-  overflow-x: auto;
+  overflow-x: hidden;
   border: 1px solid var(--color-border-light);
   border-radius: 6px;
 }

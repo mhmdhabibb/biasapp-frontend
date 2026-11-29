@@ -37,7 +37,7 @@ products: ['product'],
   jobOrders: ['job_order'],
   csMaintenanceSchedules: ['maintenance'],
   serviceReports: ['service_report'],
-  csStandaloneServiceHistory: ['service_report', 'delivery_order'],
+  csStandaloneServiceHistory: ['standalone_service_history'],
   copierReports: ['service_report'],
   monthlyMeterReadings: ['monthly_meter_reading'],
   csAtlasGreat: ['rental', 'rental_invoice', 'monthly_meter_reading'],
@@ -56,6 +56,7 @@ products: ['product'],
   accSparepartRequests: ['service_sparepart'],
   accPurchaseOrders: ['purchase_order'],
   accDeliveryOrders: ['delivery_order'],
+  techStandaloneServiceHistory: ['standalone_service_history'],
   accStockControl: ['stock_movement', 'product'],
 }
 
@@ -75,10 +76,21 @@ export function permissionKeysFor(routeName: string | null | undefined): string[
   return routePermission[routeName] ?? null
 }
 
-/** True when `permissions` (role permission names) includes `<key>:view` for one of the keys. */
-export function canView(routeName: string | null | undefined, permissions: string[]): boolean {
+/**
+ * True when `permissions` (role permission names) includes `<key>:view` for one
+ * of the keys. Routes without a permission key are open. Admin/superadmin roles
+ * bypass the permission check (mirrors `hasPermission` in the auth store and
+ * `CanAccess` on the backend).
+ */
+export function canView(
+  routeName: string | null | undefined,
+  permissions: string[],
+  role?: string | null,
+): boolean {
   const keys = permissionKeysFor(routeName)
   if (!keys) return true
+  const normalizedRole = (role || '').trim().toLowerCase()
+  if (normalizedRole === 'admin' || normalizedRole === 'superadmin') return true
   const lowerPerms = (permissions || []).map((p) => String(p).toLowerCase())
   return keys.some((key) => {
     const k = key.toLowerCase()

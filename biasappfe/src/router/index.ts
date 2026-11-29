@@ -219,11 +219,6 @@ const router = createRouter({
       component: () => import("@/pages/customer-service/SalesInvoicesPage.vue"),
     },
     {
-      path: "/customer-service/copier-reports",
-      name: "Copier Reports",
-      component: () => import("@/pages/customer-service/CopierReportsPage.vue"),
-    },
-    {
       path: "/customer-service/payments",
       name: "payments",
       component: () => import("@/pages/customer-service/PaymentsPage.vue"),
@@ -430,14 +425,16 @@ function resolveAccess(to: RouteLocationNormalized) {
 
   // `view` gate: a page is only reachable when the role holds `<key>:view`
   // for the route's permission key (read alone unlocks the API only).
+  // Superadmin bypasses; otherwise evaluate against the live permission list.
   const perms = currentUser.value?.permissions || [];
-  if (!canView(to.name as string, perms)) {
+  const viewRole = isSuperadmin.value ? "admin" : role;
+  if (!canView(to.name as string, perms, viewRole)) {
     const home = homeRouteNameByRole[role];
-    if (home && home !== to.name && canView(home, perms)) {
+    if (home && home !== to.name && canView(home, perms, viewRole)) {
       return { name: home };
     }
     const fallback = routeNamesByMenuOrder.find(
-      (name) => name !== to.name && canView(name, perms),
+      (name) => name !== to.name && canView(name, perms, viewRole),
     );
     if (fallback) return { name: fallback };
     // Nothing this role can view: stay put instead of looping.

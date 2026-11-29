@@ -8,8 +8,8 @@
 //     no frontend change needed, including for custom roles.
 //   - Dashboards are pinned: each built-in role always keeps its own
 //     dashboard (admin sees all three). They are never granted via permissions.
-//   - Technician operational pages are role-locked (no permission keys exist
-//     for them): only the technician role may open them.
+//   - Technician operational pages are role-locked: only the technician role
+//     may open them; pages with a permission key also require `<key>:view`.
 // Keep in sync when adding routes.
 export const dashboardRouteNames: string[] = [
   "superadminDashboard",
@@ -32,6 +32,8 @@ export const dashboardRouteByRole: Record<string, string> = {
 
 // Technician operational pages (dashboards excluded - see above, shared pages
 // excluded - open to every authenticated role). Only `technician` may open these.
+// Pages with a permission key in permission-map.ts (e.g. techStandaloneServiceHistory)
+// additionally require the matching `<key>:view` permission.
 export const technicianOnlyRouteNames: string[] = [
   "techCallServices",
   "techCallServiceDetail",

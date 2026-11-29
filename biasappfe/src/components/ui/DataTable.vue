@@ -470,6 +470,7 @@ function isNowrapColumn(col: TableColumn): boolean {
                 'cell-wrap': !isNowrapColumn(col)
               }"
               :style="col.width ? { width: col.width, minWidth: col.width } : {}"
+              :data-label="col.label"
             >
               <slot :name="`cell-${col.key}`" :value="row[col.key]" :row="row" :item="row">
                 <slot :name="`cell(${col.key})`" :value="row[col.key]" :row="row" :item="row">

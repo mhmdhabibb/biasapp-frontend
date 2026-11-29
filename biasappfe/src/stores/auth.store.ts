@@ -157,6 +157,9 @@ export function useAuthStore() {
   async function refreshPermissions(): Promise<void> {
     if (!token.value) return;
     try {
+      // Drop any cached /auth/me snapshot so we always read live permissions
+      // (e.g. right after an admin toggles a role's `view` permission).
+      invalidateCache("auth/me");
       const response = await authService.me();
       const me = ((response as any)?.data ?? response) as any;
       if (!me || typeof me !== "object") return;

@@ -22,6 +22,9 @@ export const authService = {
     return api.post<ApiResponse<LoginResponse>>("/auth/login", credentials);
   },
   me() {
-    return api.get<ApiResponse<MeResponse>>("/auth/me");
+    // Never serve a cached session snapshot: permissions/role can change at any
+    // moment (e.g. admin toggles a `view` permission), and the sidebar must
+    // reflect that instantly. useCache=false skips the GET cache.
+    return api.get<ApiResponse<MeResponse>>("/auth/me", true, false);
   },
 };

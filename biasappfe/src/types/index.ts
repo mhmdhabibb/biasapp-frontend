@@ -686,7 +686,7 @@ export interface MenuItem {
   label: string;
   icon: string;
   route: string;
-  /** Restrict this item to specific (normalized) roles. When set, permission checks are skipped (module gate still applies). */
+  /** Restrict this item to specific (normalized) roles. Combined with `<key>:view` permission checks (module gate still applies). */
   roles?: string[];
   /** Explicit module key (e.g. "maintenance") that hides this menu when the module is inactive. */
   module?: string;
