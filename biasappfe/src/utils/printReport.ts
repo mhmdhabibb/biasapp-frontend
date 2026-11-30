@@ -2,7 +2,7 @@ import { useMasterStore } from "@/composables/useMasterStore";
 import { api } from "@/services/api";
 import { resolveTransactionCustomerType } from "@/utils/customerType";
 import { formatUnitDisplayName } from "@/utils/format";
-import { BIAS_LOGO_DATA_URL } from "@/utils/logoData";
+import { ensureBiasLogoLoaded, getBiasLogoSync } from "@/utils/lazyLogo";
 
 export function isImageSrc(s: any): boolean {
   if (!s || typeof s !== 'string') return false;
@@ -307,12 +307,13 @@ function buildCtx(item: any): ReportCtx {
   };
 }
 
-const companyHeaderHtml = `
+function getCompanyHeaderHtml(): string {
+  return `
   <div class="header-box">
     <table class="header-inner">
       <tr>
         <td class="logo-col">
-          <img src="${BIAS_LOGO_DATA_URL}" class="logo" alt="BiAS Logo" style="width: 75px; height: 75px; object-fit: contain;" />
+          <img src="${getBiasLogoSync()}" class="logo" alt="BiAS Logo" style="width: 75px; height: 75px; object-fit: contain;" />
         </td>
         <td class="info-col">
           <div class="company-name">PT. BiAS SURYA TEKNOLOGI</div>
@@ -327,6 +328,7 @@ const companyHeaderHtml = `
     </table>
   </div>
 `;
+}
 
 function getSpareparts(item: any, ctx?: ReportCtx): any[] {
   if (Array.isArray(item.service_spareparts) && item.service_spareparts.length > 0) return item.service_spareparts;
@@ -642,7 +644,7 @@ function signatureBlockHtml(item: any, ctx: ReportCtx, type: 'technical' | 'hist
 function technicalReportBody(item: any, ctx: ReportCtx): string {
   return `
     <div class="container">
-      ${companyHeaderHtml}
+      ${getCompanyHeaderHtml()}
       <div class="title-bar" style="font-size: 22px;">Technical Report Form</div>
       <table class="meta-table">
         <tr>
@@ -704,7 +706,7 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
   const serviceNo = item.report_no || item.job_order_no || item.do_number || (item.id ? `SR-${item.id}` : "-");
   return `
     <div class="container">
-      ${companyHeaderHtml}
+      ${getCompanyHeaderHtml()}
       <div class="title-bar" style="font-size: 20px;">SERVICE HISTORY</div>
       <table class="meta-table">
         <tr>
@@ -760,7 +762,7 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
 function copierServiceReportBody(item: any, ctx: ReportCtx): string {
   return `
     <div class="container">
-      ${companyHeaderHtml}
+      ${getCompanyHeaderHtml()}
       <div class="title-bar">COPIER SERVICE REPORT</div>
       <table class="grid-table">
         <tr>
@@ -947,7 +949,7 @@ function photoDokumentasiBody(items: any[]): string {
 
   return `
     <div class="pd-container">
-      ${companyHeaderHtml}
+      ${getCompanyHeaderHtml()}
       <div class="pd-title">PHOTO DOKUMENTASI</div>
       <div class="pd-subtitle">SURAT PESANAN NO : ${spNo}</div>
       <table class="pd-table">
@@ -1275,6 +1277,7 @@ function wrapDocument(pages: string[], autoPrint: boolean): string {
 
 async function ensureMasterDataLoaded() {
   try {
+    await ensureBiasLogoLoaded();
     const store = useMasterStore();
     const prods = (store.products as any)?.value || store.products || [];
     if (prods.length === 0) {

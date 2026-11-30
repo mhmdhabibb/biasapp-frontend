@@ -28,7 +28,7 @@ import {
   type RecapRow,
   type StyledCell,
 } from "@/utils/exportHelpers";
-import { BIAS_LOGO_DATA_URL } from "@/utils/logoData";
+import { getBiasLogoSync } from "@/utils/lazyLogo";
 import {
   printPaymentSlip,
   printPaymentStruk,
@@ -1253,7 +1253,7 @@ function renderRentalInvoiceBody(item: any): string {
   <div class="header-wrap">
     <div class="left-box">
       <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-        <img src="${BIAS_LOGO_DATA_URL}" style="width: 50px; height: 50px; object-fit: contain;" alt="BiAS Logo" />
+        <img src="${getBiasLogoSync()}" style="width: 50px; height: 50px; object-fit: contain;" alt="BiAS Logo" />
         <div>
           <div class="co-name" style="margin-bottom: 2px;">PT. BiAS SURYA TEKNOLOGI</div>
           <div style="font-size: 10px; font-style: italic; color: #4b5563;">The shape of smart</div>

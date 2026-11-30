@@ -478,6 +478,10 @@ export function prefetchRouteChunk(path: string) {
 /** Menu hover/focus intent: warm both the route chunk and its data. */
 export function prefetchRoute(path: string) {
   prefetchRouteChunk(path);
+  if (path === "/superadmin/dashboard") {
+    void import("@/services/api").then(({ api }) => api.get("/dashboard/superadmin", false, true).catch(() => {}));
+    return;
+  }
   const { prefetchResourcesForPath } = useMasterStore();
   void prefetchResourcesForPath(path);
 }
@@ -487,15 +491,15 @@ export function prefetchRoute(path: string) {
  * user can actually open (sidebar menu) during browser idle time, so later
  * navigation does not wait for a network round-trip.
  */
-export function prefetchRouteChunksWhenIdle(paths: string[], limit = 20) {
+export function prefetchRouteChunksWhenIdle(paths: string[], limit = 45) {
   if (typeof window === "undefined") return;
   const conn = (navigator as any).connection;
   if (conn?.saveData || /2g/.test(String(conn?.effectiveType || ""))) return;
   const queue = paths.filter(Boolean).slice(0, limit);
   const idle: (cb: () => void) => void =
     (window as any).requestIdleCallback
-      ? (cb) => (window as any).requestIdleCallback(cb, { timeout: 3000 })
-      : (cb) => setTimeout(cb, 400);
+      ? (cb) => (window as any).requestIdleCallback(cb, { timeout: 2000 })
+      : (cb) => setTimeout(cb, 250);
   const next = () => {
     const path = queue.shift();
     if (!path) return;
@@ -503,7 +507,7 @@ export function prefetchRouteChunksWhenIdle(paths: string[], limit = 20) {
     idle(next);
   };
   // Let the landing page's own data + chunk requests go first.
-  setTimeout(() => idle(next), 2500);
+  setTimeout(() => idle(next), 1200);
 }
 
 export default router;

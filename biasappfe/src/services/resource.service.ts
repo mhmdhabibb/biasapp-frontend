@@ -104,7 +104,7 @@ export const resources = {
   serviceSpareparts: {
     ...createResourceService<ResourceRecord>("service-spareparts"),
     getUndeliveredSources: () =>
-      api.get<{ sales: any[]; rentals: any[] }>("/service-spareparts/undelivered-sources"),
+      api.get<{ sales: any[]; rentals: any[] }>("/service-spareparts/undelivered-sources", false, true),
   },
   monthlyMeterReadings: createResourceService<ResourceRecord>(
     "monthly-meter-readings",

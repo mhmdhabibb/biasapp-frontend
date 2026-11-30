@@ -1,5 +1,4 @@
 // @ts-nocheck
-import { printServiceReport, downloadServiceReportPdf } from "@/utils/printReport";
 
 /** DO dianggap punya service history bila teknisi sudah mengisi formnya. */
 export function hasDeliveryHistory(d: any): boolean {
@@ -20,7 +19,9 @@ export function hasDeliveryHistory(d: any): boolean {
  */
 export async function printDeliveryServiceHistory(item: any): Promise<boolean> {
   if (!item) return false;
-  return printServiceReport(item, "history");
+  const { printServiceReport } = await import("@/utils/printReport");
+  await printServiceReport(item, "history");
+  return true;
 }
 
 /**
@@ -28,5 +29,6 @@ export async function printDeliveryServiceHistory(item: any): Promise<boolean> {
  */
 export async function downloadDeliveryServiceHistoryPdf(item: any): Promise<boolean> {
   if (!item) return false;
+  const { downloadServiceReportPdf } = await import("@/utils/printReport");
   return downloadServiceReportPdf(item, "history");
 }

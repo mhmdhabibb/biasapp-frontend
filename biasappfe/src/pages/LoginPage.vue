@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { useAuth } from '@/composables/useAuth'
+import { useIsSuperadmin } from '@/composables/useHardDelete'
 import { useToast } from '@/composables/useToast'
-import { prefetchRouteChunk } from '@/router'
+import { prefetchRoute, prefetchRouteChunk } from '@/router'
 import { canView, routeNamesByMenuOrder } from '@/router/permission-map'
 import { homeRouteNameByRole, normalizeRole } from '@/router/role-access'
+import { api } from '@/services/api'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
 const { login, currentUser, loginError } = useAuth()
+const isSuperadmin = useIsSuperadmin()
 const { success: toastSuccess } = useToast()
 
 const username = ref('')
@@ -51,15 +54,23 @@ async function handleSubmit() {
   })
   if (success) {
     toastSuccess('Login successful')
-    const role = normalizeRole(currentUser.value?.role)
-    const perms = currentUser.value?.permissions || []
-    const home = homeRouteNameByRole[role]
     let target: any = '/'
-    if (home && canView(home, perms)) {
-      target = { name: home }
+    if (isSuperadmin.value) {
+      target = { name: 'superadminDashboard' }
+      // Start fetching Superadmin stats immediately in parallel with route transition
+      void api.get('/dashboard/superadmin', false, true).catch(() => {})
     } else {
-      const fallback = routeNamesByMenuOrder.find((name) => canView(name, perms))
-      if (fallback) target = { name: fallback }
+      const role = normalizeRole(currentUser.value?.role)
+      const perms = currentUser.value?.permissions || []
+      const home = homeRouteNameByRole[role]
+      if (home && canView(home, perms, role)) {
+        target = { name: home }
+      } else {
+        const fallback = routeNamesByMenuOrder.find((name) => canView(name, perms, role))
+        if (fallback) target = { name: fallback }
+      }
+      const resolved = router.resolve(target)
+      if (resolved?.path) prefetchRoute(resolved.path)
     }
     try {
       await router.push(target)
@@ -91,7 +102,7 @@ async function handleSubmit() {
     <div class="login-right">
       <div class="login-form-wrapper">
         <div class="login-header">
-          <img class="login-logo" src="@/assets/bias-logo.png" alt="BIAS">
+          <img class="login-logo" src="@/assets/bias-tracker-logo.png" alt="BIAS Tracker" decoding="sync" fetchpriority="high">
           <h1 class="login-title">Welcome!</h1>
           <p class="login-subtitle">Sign in to your account to continue</p>
         </div>
@@ -260,8 +271,9 @@ async function handleSubmit() {
 }
 
 .login-logo {
-  width: 64px;
+  width: auto;
   height: 64px;
+  max-width: 190px;
   object-fit: contain;
   margin: 0 auto var(--space-base);
 }

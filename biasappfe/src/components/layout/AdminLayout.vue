@@ -12,7 +12,7 @@ import TopBar from "./TopBar.vue";
 const route = useRoute();
 const sidebarOpen = ref(false);
 
-const { refreshIfStale, refreshOnly, getResourcesForPath } = useMasterStore();
+const { refreshIfStale, refreshOnly, getResourcesForPath, warmMenuResourcesWhenIdle } = useMasterStore();
 const { currentUser } = useAuth();
 const { accessibleItems } = useNavigationMenu();
 
@@ -54,9 +54,11 @@ onMounted(() => {
   document.addEventListener("visibilitychange", onVisibleTab);
   window.addEventListener("focus", onVisibleTab);
   window.addEventListener("bias:data-mutated", onDataMutated);
-  // Warm the JS chunks of every page in this user's menu during idle time so
-  // page-to-page navigation does not wait on a chunk download.
-  prefetchRouteChunksWhenIdle(accessibleItems.value.map((item: any) => item.route));
+  // Warm the JS chunks + primary data of pages in this user's menu during idle
+  // time so page-to-page navigation renders instantaneously without waiting.
+  const menuPaths = accessibleItems.value.map((item: any) => item.route);
+  prefetchRouteChunksWhenIdle(menuPaths);
+  warmMenuResourcesWhenIdle(menuPaths);
 });
 
 // Route data loading is started by the router guard (router/index.ts) in
@@ -96,6 +98,8 @@ const pageTitle = computed(() => {
     "/master/units": "Products",
     "/master/warranties": "Warranties",
     "/customer-service/contract-items": "Contract Items",
+    "/customer-service/service-requests": "Services",
+    "/customer-service/job-orders": "Job Orders",
     "/customer-service/service-reports": "Service Reports",
     "/customer-service/surveys": "Survey",
     "/customer-service/standalone-service-history": "Service History Mandiri",

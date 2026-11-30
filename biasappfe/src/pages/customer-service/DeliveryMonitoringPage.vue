@@ -25,7 +25,7 @@ const route = useRoute()
 const { ensureResourcesLoaded } = useMasterStore()
 
 onMounted(() => {
-  ensureResourcesLoaded(route.path)
+  ensureResourcesLoaded(props.embedded ? '/customer-service/delivery' : route.path)
 })
 
 const { deliveryOrders, jobOrders, technicians, findCustomer, findTechnician, refreshInBackground } = useMasterStore()

@@ -18,7 +18,7 @@ import type { Sale, TableColumn } from "@/types";
 import { computed, reactive, ref, onMounted, onUnmounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import { apiRequest, api } from "@/services/api";
-import { BIAS_LOGO_DATA_URL } from "@/utils/logoData";
+import { getBiasLogoSync } from "@/utils/lazyLogo";
 import { buildPaymentTimestamp } from "@/utils/paymentReceipt";
 import { normalizeRole } from "@/router/role-access";
 
@@ -654,7 +654,7 @@ function generateSingleInvoiceHtml(item: any) {
         <tr>
           <td class="logo-col">
             <div class="logo-container">
-              <img src="${BIAS_LOGO_DATA_URL}" class="logo"  alt="BiAS Logo" />
+              <img src="${getBiasLogoSync()}" class="logo"  alt="BiAS Logo" />
               <div class="company-details">
                 <h1>PT. BIAS SURYA</h1>
                 <h1>TEKNOLOGI</h1>
@@ -1914,7 +1914,7 @@ function generateSingleReceiptHtml(item: any) {
     <div class="page-break" style="padding: 40px; box-sizing: border-box; max-width: 800px; margin: 0 auto; font-family: 'Segoe UI', sans-serif;">
       <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 40px; border-bottom: 2px solid #003366; padding-bottom: 20px;">
         <div class="logo-container" style="display: flex; align-items: center;">
-          <img src="${BIAS_LOGO_DATA_URL}" class="logo" style="width: 70px; height: 70px; margin-right: 15px;" alt="BiAS Logo" />
+          <img src="${getBiasLogoSync()}" class="logo" style="width: 70px; height: 70px; margin-right: 15px;" alt="BiAS Logo" />
           <div class="company-details" style="color: #003366;">
             <h1 style="margin: 0; font-size: 20px;">PT. BIAS SURYA TEKNOLOGI</h1>
             <p style="margin: 5px 0 0 0; font-size: 11px;">Ruko Purimas Blok A No.47 Kota Batam</p>

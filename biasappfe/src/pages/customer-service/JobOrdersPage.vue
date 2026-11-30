@@ -193,10 +193,22 @@ function extractArray(res: any): any[] {
   return [];
 }
 
-const jobOrders = ref<any[]>([]);
-const serviceRequests = ref<any[]>([]);
-const deliveryOrders = ref<any[]>([]);
-const surveys = ref<any[]>([]);
+let cachedKanbanSnapshot = {
+  jobOrders: [] as any[],
+  serviceRequests: [] as any[],
+  deliveryOrders: [] as any[],
+  surveys: [] as any[],
+};
+if (typeof window !== "undefined") {
+  window.addEventListener("bias:auth-logout", () => {
+    cachedKanbanSnapshot = { jobOrders: [], serviceRequests: [], deliveryOrders: [], surveys: [] };
+  });
+}
+
+const jobOrders = ref<any[]>(cachedKanbanSnapshot.jobOrders);
+const serviceRequests = ref<any[]>(cachedKanbanSnapshot.serviceRequests);
+const deliveryOrders = ref<any[]>(cachedKanbanSnapshot.deliveryOrders);
+const surveys = ref<any[]>(cachedKanbanSnapshot.surveys);
 const activeTab = ref("do");
 const draggedTask = ref<any | null>(null);
 
@@ -420,14 +432,15 @@ function onVisibilityOrFocus() {
 
 async function loadAllData(silent = false) {
   try {
-    // Fetch all datasets in parallel for instant, flicker-free rendering (tracksLoading=false prevents UI freeze)
+    // Fetch core Kanban datasets in parallel without blocking on heavy serviceReports
     const results = await Promise.allSettled([
       api.get<any>("/delivery-orders/?page=1&limit=100", false, true),
       api.get<any>("/job-orders/?page=1&limit=100", false, true),
       api.get<any>("/service-requests/?page=1&limit=100", false, true),
-      masterStore.refreshOnly(["serviceReports", "technicians", "customers"]),
+      masterStore.refreshOnly(["technicians", "customers"], false, 30000),
       api.get<any>("/surveys/?page=1&limit=100", false, true),
     ]);
+    void masterStore.refreshOnly(["serviceReports"], false, 30000);
 
     const doRes = results[0].status === "fulfilled" ? results[0].value : null;
     const joRes = results[1].status === "fulfilled" ? results[1].value : null;
@@ -551,10 +564,18 @@ async function loadAllData(silent = false) {
     });
 
     // Atomic assignment: all collections update in the same render pass
+    const nextSr = extractArray(srRes);
+    const nextSurv = extractArray(survRes);
     deliveryOrders.value = filteredDos;
     jobOrders.value = mappedJos;
-    serviceRequests.value = extractArray(srRes);
-    surveys.value = extractArray(survRes);
+    serviceRequests.value = nextSr;
+    surveys.value = nextSurv;
+    cachedKanbanSnapshot = {
+      jobOrders: mappedJos,
+      deliveryOrders: filteredDos,
+      serviceRequests: nextSr,
+      surveys: nextSurv,
+    };
   } catch (err) {
     console.error("Failed to load kanban data", err);
     if (!silent) toast.error("Gagal memuat job orders.");

@@ -29,7 +29,7 @@ const route = useRoute()
 const { ensureResourcesLoaded } = useMasterStore()
 
 onMounted(() => {
-  ensureResourcesLoaded(route.path)
+  ensureResourcesLoaded(props.embedded ? '/customer-service/copier-reports' : route.path)
 })
 
 const {

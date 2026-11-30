@@ -16,7 +16,7 @@ import { resources as resourceService } from '@/services/resource.service'
 import { useResourcesStore } from '@/stores/resources.store'
 import type { SalesInvoice, TableColumn } from '@/types'
 import { buildRecapSheet, downloadStyledExcel, filterApprovedPaid, filterByYear, normalizeExportYear, NUMFMT_RP, SALES_INVOICE_YEAR_FIELDS, uniqueSheetName, type RecapRow, type StyledCell } from '@/utils/exportHelpers'
-import { BIAS_LOGO_DATA_URL } from '@/utils/logoData'
+import { getBiasLogoSync } from '@/utils/lazyLogo'
 import { buildPaymentVerifyUrl, generatePaymentQrDataUrl, paymentMethodOf, printPaymentStruk } from '@/utils/paymentReceipt'
 import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
@@ -501,7 +501,7 @@ function renderSalesInvoiceBody(item: any): string {
         <tr>
           <td class="logo-col">
             <div class="logo-container">
-              <img src="${BIAS_LOGO_DATA_URL}" class="logo" alt="BiAS Logo" />
+              <img src="${getBiasLogoSync()}" class="logo" alt="BiAS Logo" />
               <div class="company-details">
                 <h1>PT. BIAS SURYA</h1>
                 <h1>TEKNOLOGI</h1>

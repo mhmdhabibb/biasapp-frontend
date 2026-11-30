@@ -1,22 +1,62 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { prefetchRoute } from '@/router'
 import { api } from '@/services/api'
 import DashboardSkeleton from '@/components/ui/DashboardSkeleton.vue'
 import type { SuperadminDashboardStats } from '@/types'
 import { getCached } from '@/utils/requestCache'
 
+const STORAGE_KEY = 'bias_sa_dashboard_stats_v1'
 let lastSuperadminStats: SuperadminDashboardStats | null = null
 
+function loadPersistedStats(): SuperadminDashboardStats | null {
+  if (lastSuperadminStats) return lastSuperadminStats
+  const memCached = (getCached<any>('GET:/dashboard/superadmin')?.data ?? null) as SuperadminDashboardStats | null
+  if (memCached) {
+    lastSuperadminStats = memCached
+    return memCached
+  }
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as SuperadminDashboardStats
+      if (parsed && parsed.master_data && parsed.service) {
+        lastSuperadminStats = parsed
+        return parsed
+      }
+    }
+  } catch {
+    /* ignore storage parse errors */
+  }
+  return null
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('bias:auth-logout', () => {
+    lastSuperadminStats = null
+    try {
+      sessionStorage.removeItem(STORAGE_KEY)
+    } catch {
+      /* ignore */
+    }
+  })
+}
+
 const router = useRouter()
-const initialCached =
-  lastSuperadminStats ??
-  ((getCached<any>('GET:/dashboard/superadmin')?.data ?? null) as SuperadminDashboardStats | null)
+const initialCached = loadPersistedStats()
 
 const isLoading = ref(!initialCached)
 const isRefreshing = ref(false)
 const errorMessage = ref('')
 const stats = ref<SuperadminDashboardStats | null>(initialCached)
+
+// Interactive states (pure client-side exploration of existing stats)
+const selectedMonthIdx = ref<number>(-1)
+const activeTrendSeries = ref<'all' | 'sr' | 'jo' | 'completed'>('all')
+const activeJobBarIdx = ref<number | null>(null)
+const activeReportSeg = ref<'completed' | 'active' | 'pending' | null>(null)
+const moduleGroupTab = ref<'all' | 'sales_rental' | 'services' | 'master'>('all')
 
 async function fetchStats(silent = false) {
   if (!silent && !stats.value) isLoading.value = true
@@ -32,6 +72,11 @@ async function fetchStats(silent = false) {
     if (next) {
       stats.value = next
       lastSuperadminStats = next
+      try {
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        /* ignore quota errors */
+      }
     }
   } catch (err: any) {
     if (!stats.value) {
@@ -41,6 +86,14 @@ async function fetchStats(silent = false) {
     isLoading.value = false
     isRefreshing.value = false
   }
+}
+
+function go(path: string) {
+  void router.push(path)
+}
+
+function warm(path: string) {
+  prefetchRoute(path)
 }
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined
@@ -78,17 +131,45 @@ const joCompletionRate = computed(() => {
 
 const trendItems = computed(() => svc.value?.monthly_trend || [])
 
-const sixMonthActivityTotal = computed(() =>
-  trendItems.value.reduce(
-    (sum, m) => sum + (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0),
-    0,
-  ),
+watch(
+  trendItems,
+  (list) => {
+    if (!list.length) return
+    if (selectedMonthIdx.value >= 0 && selectedMonthIdx.value < list.length) return
+    let lastActive = list.length - 1
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i]
+      if (m && (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0) > 0) {
+        lastActive = i
+        break
+      }
+    }
+    selectedMonthIdx.value = lastActive
+  },
+  { immediate: true },
 )
+
+const selectedMonthData = computed(() => {
+  const list = trendItems.value
+  if (!list.length) return null
+  const idx = selectedMonthIdx.value >= 0 && selectedMonthIdx.value < list.length
+    ? selectedMonthIdx.value
+    : list.length - 1
+  return list[idx] || null
+})
+
+function monthTotalForFilter(m: any): number {
+  if (!m) return 0
+  if (activeTrendSeries.value === 'sr') return m.service_requests || 0
+  if (activeTrendSeries.value === 'jo') return m.job_orders || 0
+  if (activeTrendSeries.value === 'completed') return m.completed_reports || 0
+  return (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0)
+}
 
 const maxTrendStack = computed(() => {
   let max = 1
   for (const m of trendItems.value) {
-    const sum = (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0)
+    const sum = monthTotalForFilter(m)
     if (sum > max) max = sum
   }
   return max
@@ -96,32 +177,23 @@ const maxTrendStack = computed(() => {
 
 function stackSegmentHeight(val: number): string {
   if (!val || val <= 0) return '0px'
-  const px = Math.max(8, Math.round((val / maxTrendStack.value) * 136))
+  const px = Math.max(6, Math.round((val / maxTrendStack.value) * 80))
   return `${px}px`
 }
 
-const unitStatusBars = computed(() => {
-  const u = md.value?.units
-  if (!u) return []
-  return [
-    { label: 'Available', value: u.available, color: '#10b981' },
-    { label: 'Rented', value: u.rented, color: '#4f46e5' },
-    { label: 'Sold', value: u.sold, color: '#0ea5e9' },
-    { label: 'Service Warranty', value: u.maintenance, color: '#f59e0b' },
-    { label: 'Broken', value: u.broken, color: '#ef4444' },
-    { label: 'Lock', value: u.lock, color: '#64748b' },
-  ]
-})
+function toggleTrendSeries(series: 'sr' | 'jo' | 'completed') {
+  activeTrendSeries.value = activeTrendSeries.value === series ? 'all' : series
+}
 
 const jobTypeBars = computed(() => {
   const bt = svc.value?.job_orders?.by_type
   if (!bt) return []
   return [
-    { label: 'Service', value: bt.service },
-    { label: 'Delivery', value: bt.delivery },
-    { label: 'Copier Visit', value: bt.visit },
-    { label: 'Service Warranty', value: bt.maintenance },
-    { label: 'Survey', value: bt.survey },
+    { label: 'Service', value: bt.service, color: '#2563eb', softBg: '#dbeafe', text: '#1d4ed8', route: '/customer-service/service-requests' },
+    { label: 'Delivery', value: bt.delivery, color: '#059669', softBg: '#d1fae5', text: '#047857', route: '/accounting/delivery-orders' },
+    { label: 'Copier Visit', value: bt.visit, color: '#7c3aed', softBg: '#ede9fe', text: '#6d28d9', route: '/customer-service/copier-reports' },
+    { label: 'Service Warranty', value: bt.maintenance, color: '#d97706', softBg: '#fef3c7', text: '#b45309', route: '/customer-service/maintenance' },
+    { label: 'Survey', value: bt.survey, color: '#0891b2', softBg: '#cffafe', text: '#0e7490', route: '/customer-service/surveys' },
   ]
 })
 
@@ -129,21 +201,14 @@ const maxJobTypeValue = computed(() =>
   Math.max(1, ...jobTypeBars.value.map((b) => b.value)),
 )
 
-const peakJobTypeIndex = computed(() => {
-  let bestIdx = 0
-  let bestVal = -1
-  jobTypeBars.value.forEach((b, idx) => {
-    if (b.value > bestVal) {
-      bestVal = b.value
-      bestIdx = idx
-    }
-  })
-  return bestIdx
+const activeJobBar = computed(() => {
+  if (activeJobBarIdx.value === null) return null
+  return jobTypeBars.value[activeJobBarIdx.value] || null
 })
 
 function verticalBarHeight(val: number): string {
   if (!val || val <= 0) return '10%'
-  return `${Math.max(14, Math.round((val / maxJobTypeValue.value) * 100))}%`
+  return `${Math.max(16, Math.round((val / maxJobTypeValue.value) * 100))}%`
 }
 
 // Regular & Emergency dihilangkan, Maintenance diganti menjadi Service Warranty
@@ -151,12 +216,12 @@ const reportTypeItems = computed(() => {
   const bt = svc.value?.service_reports?.by_type
   if (!bt) return []
   return [
-    { label: 'Repair', value: bt.repair },
-    { label: 'Service Warranty', value: bt.maintenance },
-    { label: 'Installation', value: bt.installation },
-    { label: 'Meter Reading', value: bt.meter_reading },
-    { label: 'Copier Visit', value: bt.copier },
-    { label: 'Delivery', value: bt.delivery },
+    { label: 'Repair', value: bt.repair, color: '#2563eb', bg: '#eff6ff' },
+    { label: 'Service Warranty', value: bt.maintenance, color: '#d97706', bg: '#fffbeb' },
+    { label: 'Installation', value: bt.installation, color: '#059669', bg: '#ecfdf5' },
+    { label: 'Meter Reading', value: bt.meter_reading, color: '#0891b2', bg: '#ecfeff' },
+    { label: 'Copier Visit', value: bt.copier, color: '#7c3aed', bg: '#f5f3ff' },
+    { label: 'Delivery', value: bt.delivery, color: '#0d9488', bg: '#f0fdfa' },
   ]
 })
 
@@ -172,8 +237,7 @@ const srPendingDraftCount = computed(() => {
   return (sr.draft || 0) + (sr.pending || 0)
 })
 
-// Semi-donut SVG arc segments (circumference of half circle with r=76 is PI * 76 ≈ 238.76)
-const SEMI_ARC_LEN = Math.PI * 76
+const SEMI_ARC_LEN = Math.PI * 74
 const reportArcSegments = computed(() => {
   const sr = svc.value?.service_reports
   const total = Math.max(1, (sr?.completed || 0) + srActiveCount.value + srPendingDraftCount.value + (sr?.cancelled || 0))
@@ -189,6 +253,21 @@ const reportArcSegments = computed(() => {
   }
 })
 
+const semiDonutDisplay = computed(() => {
+  const sr = svc.value?.service_reports
+  const total = sr?.total || 0
+  if (activeReportSeg.value === 'completed') {
+    return { pct: pct(sr?.completed || 0, total), label: 'Completed', color: '#047857' }
+  }
+  if (activeReportSeg.value === 'active') {
+    return { pct: pct(srActiveCount.value, total), label: 'Active', color: '#1d4ed8' }
+  }
+  if (activeReportSeg.value === 'pending') {
+    return { pct: pct(srPendingDraftCount.value, total), label: 'Draft / Pending', color: '#b45309' }
+  }
+  return { pct: serviceCompletionRate.value, label: 'Completed', color: '#0f172a' }
+})
+
 const moduleOverviewRows = computed(() => {
   const p = md.value?.products
   const t = md.value?.technicians
@@ -200,120 +279,118 @@ const moduleOverviewRows = computed(() => {
   return [
     {
       name: 'Consumable / Sparepart',
-      group: 'Sales',
-      detail: `In Stock: ${p?.in_stock ?? 0} · Low/Out: ${p?.low_or_out_of_stock ?? 0}`,
+      tab: 'sales_rental',
+      detail: `In Stock: ${p?.in_stock ?? 0} · Low/Habis: ${p?.low_or_out_of_stock ?? 0}`,
       rate: pct(p?.in_stock || 0, p?.total || 0),
+      rateLabel: 'In Stock',
       total: p?.total ?? 0,
-      color: '#4f46e5',
-      bg: '#eef2ff',
+      color: '#2563eb',
+      bg: '#dbeafe',
       icon: 'box',
       route: '/master/products',
     },
     {
       name: 'Contract & Items',
-      group: 'Rental & Contracts',
+      tab: 'sales_rental',
       detail: `Active: ${c?.active ?? 0} · Expired: ${c?.expired ?? 0}`,
       rate: pct(c?.active || 0, c?.total || 0),
+      rateLabel: 'Active',
       total: c?.total ?? 0,
-      color: '#6366f1',
-      bg: '#eef2ff',
+      color: '#7c3aed',
+      bg: '#ede9fe',
       icon: 'clipboard',
       route: '/customer-service/contract-items',
     },
     {
       name: 'Rentals',
-      group: 'Rental & Contracts',
+      tab: 'sales_rental',
       detail: `Active: ${s?.rentals.active ?? 0} · Completed: ${s?.rentals.completed ?? 0}`,
       rate: pct(s?.rentals.active || 0, s?.rentals.total || 0),
+      rateLabel: 'Active',
       total: s?.rentals.total ?? 0,
-      color: '#0ea5e9',
-      bg: '#e0f2fe',
+      color: '#0891b2',
+      bg: '#cffafe',
       icon: 'layers',
       route: '/customer-service/rentals',
     },
     {
       name: 'Warranties',
-      group: 'Sales',
+      tab: 'sales_rental',
       detail: `Active: ${w?.active ?? 0} · Claimed: ${w?.claimed ?? 0}`,
       rate: pct(w?.active || 0, w?.total || 0),
+      rateLabel: 'Active',
       total: w?.total ?? 0,
-      color: '#10b981',
-      bg: '#ecfdf5',
+      color: '#059669',
+      bg: '#d1fae5',
       icon: 'shield',
       route: '/master/warranties',
     },
     {
-      name: 'Warranty Claims',
-      group: 'Services',
-      detail: `Pending: ${s?.warranty_claims.pending ?? 0} · Completed: ${s?.warranty_claims.completed ?? 0}`,
-      rate: pct(s?.warranty_claims.completed || 0, s?.warranty_claims.total || 0),
-      total: s?.warranty_claims.total ?? 0,
-      color: '#f59e0b',
-      bg: '#fef3c7',
-      icon: 'alert',
-      route: '/customer-service/warranty-claims',
-    },
-    {
-      name: 'Survey',
-      group: 'Services',
-      detail: `Pending: ${s?.surveys.pending ?? 0} · Completed: ${s?.surveys.completed ?? 0}`,
-      rate: pct(s?.surveys.completed || 0, s?.surveys.total || 0),
-      total: s?.surveys.total ?? 0,
-      color: '#06b6d4',
-      bg: '#cffafe',
-      icon: 'pin',
-      route: '/customer-service/surveys',
-    },
-    {
-      name: 'Sparepart Requests',
-      group: 'Services',
-      detail: `Pending: ${s?.sparepart_requests.pending ?? 0} · Completed: ${s?.sparepart_requests.completed ?? 0}`,
-      rate: pct(s?.sparepart_requests.completed || 0, s?.sparepart_requests.total || 0),
-      total: s?.sparepart_requests.total ?? 0,
-      color: '#8b5cf6',
-      bg: '#f3e8ff',
-      icon: 'tool',
-      route: '/customer-service/sparepart-request',
-    },
-    {
       name: 'Delivery Orders',
-      group: 'Finance & Logistics',
+      tab: 'services',
       detail: `Pending: ${s?.delivery_orders.pending ?? 0} · Delivered: ${doDone}`,
       rate: pct(doDone, s?.delivery_orders.total || 0),
+      rateLabel: 'Delivered',
       total: s?.delivery_orders.total ?? 0,
-      color: '#14b8a6',
+      color: '#0d9488',
       bg: '#ccfbf1',
       icon: 'truck',
       route: '/accounting/delivery-orders',
     },
     {
+      name: 'Survey',
+      tab: 'services',
+      detail: `Pending: ${s?.surveys.pending ?? 0} · Completed: ${s?.surveys.completed ?? 0}`,
+      rate: pct(s?.surveys.completed || 0, s?.surveys.total || 0),
+      rateLabel: 'Completed',
+      total: s?.surveys.total ?? 0,
+      color: '#0284c7',
+      bg: '#e0f2fe',
+      icon: 'pin',
+      route: '/customer-service/surveys',
+    },
+    {
+      name: 'Sparepart Requests',
+      tab: 'services',
+      detail: `Pending: ${s?.sparepart_requests.pending ?? 0} · Completed: ${s?.sparepart_requests.completed ?? 0}`,
+      rate: pct(s?.sparepart_requests.completed || 0, s?.sparepart_requests.total || 0),
+      rateLabel: 'Completed',
+      total: s?.sparepart_requests.total ?? 0,
+      color: '#d97706',
+      bg: '#fef3c7',
+      icon: 'tool',
+      route: '/customer-service/sparepart-request',
+    },
+    {
+      name: 'Warranty Claims',
+      tab: 'services',
+      detail: `Pending: ${s?.warranty_claims.pending ?? 0} · Completed: ${s?.warranty_claims.completed ?? 0}`,
+      rate: pct(s?.warranty_claims.completed || 0, s?.warranty_claims.total || 0),
+      rateLabel: 'Completed',
+      total: s?.warranty_claims.total ?? 0,
+      color: '#e11d48',
+      bg: '#ffe4e6',
+      icon: 'alert',
+      route: '/customer-service/warranty-claims',
+    },
+    {
       name: 'Technicians',
-      group: 'Master Data',
+      tab: 'master',
       detail: `Available: ${t?.available ?? 0} · Inactive: ${t?.inactive ?? 0}`,
       rate: pct(t?.available || 0, t?.total || 0),
+      rateLabel: 'Available',
       total: t?.total ?? 0,
-      color: '#059669',
-      bg: '#d1fae5',
+      color: '#16a34a',
+      bg: '#dcfce7',
       icon: 'users',
       route: '/master/technicians',
     },
   ]
 })
 
-const referenceMasterCards = computed(() => {
-  const r = md.value?.reference
-  if (!r) return []
-  return [
-    { label: 'Items', count: r.product_categories, route: '/master/product-categories' },
-    { label: 'Brands', count: r.brands, route: '/master/brands' },
-    { label: 'Unit Types', count: r.unit_types, route: '/master/unit-types' },
-    { label: 'UOM', count: r.uoms, route: '/master/uoms' },
-    { label: 'Paper Size', count: r.paper_sizes, route: '/master/paper-size' },
-    { label: 'Paper Type', count: r.paper_types, route: '/master/paper-type' },
-    { label: 'Suppliers', count: r.suppliers, route: '/master/suppliers' },
-    { label: 'Users', count: r.users, route: '/master/users' },
-    { label: 'Roles', count: r.roles, route: '/master/roles' },
-  ]
+const filteredModuleRows = computed(() => {
+  if (moduleGroupTab.value === 'all') return moduleOverviewRows.value
+  return moduleOverviewRows.value.filter((r) => r.tab === moduleGroupTab.value)
 })
 
 const formattedGeneratedAt = computed(() => {
@@ -327,18 +404,18 @@ const formattedGeneratedAt = computed(() => {
 
 <template>
   <div class="sa-dashboard">
-    <!-- Clean Top Header -->
+    <!-- Compact High-Contrast Header -->
     <div class="sa-header">
       <div class="sa-header-left">
         <h1 class="sa-title">Superadmin Dashboard</h1>
         <p class="sa-subtitle">
-          Ringkasan menyeluruh Master Data, Rental &amp; Contracts, serta operasional Services
+          Ringkasan utama Sales, Rental &amp; Contracts, serta operasional Services.
         </p>
       </div>
       <div class="sa-header-actions">
         <span v-if="formattedGeneratedAt" class="sa-updated-pill">
           <span class="sa-live-dot" />
-          {{ formattedGeneratedAt }}
+          Update: {{ formattedGeneratedAt }}
         </span>
         <button
           type="button"
@@ -348,19 +425,19 @@ const formattedGeneratedAt = computed(() => {
         >
           <svg
             :class="{ 'spin-anim': isRefreshing }"
-            width="14"
-            height="14"
+            width="15"
+            height="15"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            stroke-width="2"
+            stroke-width="2.2"
             stroke-linecap="round"
             stroke-linejoin="round"
           >
             <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
             <path d="M21 3v5h-5" />
           </svg>
-          <span>{{ isRefreshing ? 'Refreshing...' : 'Refresh' }}</span>
+          <span>{{ isRefreshing ? 'Memuat...' : 'Refresh Data' }}</span>
         </button>
       </div>
     </div>
@@ -373,103 +450,118 @@ const formattedGeneratedAt = computed(() => {
     <DashboardSkeleton v-else-if="isLoading && !stats" />
 
     <template v-else-if="stats">
-      <!-- Row 1: 4 Clean SaaS KPI Cards -->
+      <!-- ROW 1: 4 Vivid, High-Contrast KPI Cards -->
       <div class="kpi-grid">
-        <div class="sa-card kpi-card clickable" @click="router.push('/master/customers')">
+        <!-- 1. Customers (Blue) -->
+        <div
+          class="sa-card kpi-card theme-blue clickable"
+          @mouseenter="warm('/master/customers')"
+          @click="go('/master/customers')"
+        >
           <div class="kpi-top">
             <div class="kpi-label-wrap">
-              <span class="kpi-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="kpi-icon icon-blue">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4M9 9v.01M9 12v.01M9 15v.01M9 18v.01" />
                 </svg>
               </span>
               <span class="kpi-label">Customers</span>
             </div>
-            <span class="kpi-arrow">↗</span>
+            <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
             <span class="kpi-value">{{ (md?.customers.total ?? 0).toLocaleString('id-ID') }}</span>
-            <span class="kpi-badge badge-mint">
+            <span class="kpi-badge badge-blue">
               {{ pct(md?.customers.corporate || 0, md?.customers.total || 0) }}% Corporate
             </span>
           </div>
-          <div class="kpi-meta">
-            <span>Corporate <strong>{{ md?.customers.corporate ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>Government <strong>{{ md?.customers.government ?? 0 }}</strong></span>
+          <div class="kpi-chips-row">
+            <span class="sub-chip chip-blue">Corporate: <strong>{{ md?.customers.corporate ?? 0 }}</strong></span>
+            <span class="sub-chip chip-slate">Government: <strong>{{ md?.customers.government ?? 0 }}</strong></span>
           </div>
         </div>
 
-        <div class="sa-card kpi-card clickable" @click="router.push('/master/units')">
+        <!-- 2. Products (Emerald) -->
+        <div
+          class="sa-card kpi-card theme-emerald clickable"
+          @mouseenter="warm('/master/units')"
+          @click="go('/master/units')"
+        >
           <div class="kpi-top">
             <div class="kpi-label-wrap">
-              <span class="kpi-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="kpi-icon icon-emerald">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z" />
                 </svg>
               </span>
               <span class="kpi-label">Products</span>
             </div>
-            <span class="kpi-arrow">↗</span>
+            <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
             <span class="kpi-value">{{ (md?.units.total ?? 0).toLocaleString('id-ID') }}</span>
-            <span class="kpi-badge badge-mint">
-              {{ pct(md?.units.available || 0, md?.units.total || 0) }}% Available ↗
+            <span class="kpi-badge badge-emerald">
+              {{ pct(md?.units.available || 0, md?.units.total || 0) }}% Available
             </span>
           </div>
-          <div class="kpi-meta">
-            <span>Available <strong>{{ md?.units.available ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>Rented <strong>{{ md?.units.rented ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>Copier <strong>{{ md?.units.copier ?? 0 }}</strong></span>
+          <div class="kpi-chips-row">
+            <span class="sub-chip chip-emerald">Available: <strong>{{ md?.units.available ?? 0 }}</strong></span>
+            <span class="sub-chip chip-blue">Sold: <strong>{{ md?.units.sold ?? 0 }}</strong></span>
+            <span class="sub-chip chip-violet">Rented: <strong>{{ md?.units.rented ?? 0 }}</strong></span>
           </div>
         </div>
 
-        <div class="sa-card kpi-card clickable" @click="router.push('/customer-service/service-requests')">
+        <!-- 3. Services (Amber) -->
+        <div
+          class="sa-card kpi-card theme-amber clickable"
+          @mouseenter="warm('/customer-service/service-requests')"
+          @click="go('/customer-service/service-requests')"
+        >
           <div class="kpi-top">
             <div class="kpi-label-wrap">
-              <span class="kpi-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="kpi-icon icon-amber">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="10" />
                   <line x1="12" y1="8" x2="12" y2="12" />
                   <line x1="12" y1="16" x2="12.01" y2="16" />
                 </svg>
               </span>
-              <span class="kpi-label">Service Requests</span>
+              <span class="kpi-label">Services</span>
             </div>
-            <span class="kpi-arrow">↗</span>
+            <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
             <span class="kpi-value">{{ (svc?.service_requests.total ?? 0).toLocaleString('id-ID') }}</span>
             <span
               class="kpi-badge"
-              :class="(svc?.service_requests.pending || 0) > 0 ? 'badge-amber' : 'badge-mint'"
+              :class="(svc?.service_requests.pending || 0) > 0 ? 'badge-amber' : 'badge-emerald'"
             >
               {{ svc?.service_requests.pending ?? 0 }} Pending
             </span>
           </div>
-          <div class="kpi-meta">
-            <span>In Progress <strong>{{ svc?.service_requests.in_progress ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>Completed <strong>{{ svc?.service_requests.completed ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>External <strong>{{ svc?.service_requests.external ?? 0 }}</strong></span>
+          <div class="kpi-chips-row">
+            <span class="sub-chip chip-blue">In Progress: <strong>{{ svc?.service_requests.in_progress ?? 0 }}</strong></span>
+            <span class="sub-chip chip-emerald">Completed: <strong>{{ svc?.service_requests.completed ?? 0 }}</strong></span>
+            <span class="sub-chip chip-amber">External: <strong>{{ svc?.service_requests.external ?? 0 }}</strong></span>
           </div>
         </div>
 
-        <div class="sa-card kpi-card clickable" @click="router.push('/customer-service/job-orders')">
+        <!-- 4. Job Orders (Violet / Rose SLA Alert) -->
+        <div
+          class="sa-card kpi-card theme-violet clickable"
+          @mouseenter="warm('/customer-service/job-orders')"
+          @click="go('/customer-service/job-orders')"
+        >
           <div class="kpi-top">
             <div class="kpi-label-wrap">
-              <span class="kpi-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="kpi-icon icon-violet">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
                 </svg>
               </span>
               <span class="kpi-label">Job Orders</span>
             </div>
-            <span class="kpi-arrow">↗</span>
+            <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
             <span class="kpi-value">{{ (svc?.job_orders.total ?? 0).toLocaleString('id-ID') }}</span>
@@ -477,30 +569,28 @@ const formattedGeneratedAt = computed(() => {
               v-if="(svc?.job_orders.sla_breached || 0) > 0"
               class="kpi-badge badge-rose"
             >
-              {{ svc?.job_orders.sla_breached }} Over SLA ↘
+              ⚠ {{ svc?.job_orders.sla_breached }} Over SLA
             </span>
-            <span v-else class="kpi-badge badge-mint">
-              {{ joCompletionRate }}% Completed ↗
+            <span v-else class="kpi-badge badge-emerald">
+              {{ joCompletionRate }}% Completed
             </span>
           </div>
-          <div class="kpi-meta">
-            <span>Unassigned <strong>{{ svc?.job_orders.unassigned ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>Scheduled <strong>{{ svc?.job_orders.scheduled ?? 0 }}</strong></span>
-            <span class="meta-sep">•</span>
-            <span>Completed <strong>{{ svc?.job_orders.completed ?? 0 }}</strong></span>
+          <div class="kpi-chips-row">
+            <span class="sub-chip chip-rose">Unassigned: <strong>{{ svc?.job_orders.unassigned ?? 0 }}</strong></span>
+            <span class="sub-chip chip-violet">Scheduled: <strong>{{ svc?.job_orders.scheduled ?? 0 }}</strong></span>
+            <span class="sub-chip chip-emerald">Completed: <strong>{{ svc?.job_orders.completed ?? 0 }}</strong></span>
           </div>
         </div>
       </div>
 
-      <!-- Row 2: Main Analytics (Stacked Monthly Overview + Vertical Job Orders Bar Chart) -->
-      <div class="analytics-row">
-        <!-- Left: Monthly Service Overview (Stacked Segmented Pill Bars) -->
+      <!-- ROW 2: 3-Column Compact Interactive Analytics -->
+      <div class="analytics-grid-3">
+        <!-- Col 1: Interactive Monthly Service Overview -->
         <div class="sa-card panel-card">
           <div class="panel-head">
             <div class="panel-title-wrap">
-              <span class="panel-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="panel-icon icon-blue">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="18" y1="20" x2="18" y2="10" />
                   <line x1="12" y1="20" x2="12" y2="4" />
                   <line x1="6" y1="20" x2="6" y2="14" />
@@ -511,114 +601,153 @@ const formattedGeneratedAt = computed(() => {
             <span class="panel-pill">6 Bulan Terakhir</span>
           </div>
 
-          <div class="panel-hero">
-            <span class="panel-hero-val">{{ sixMonthActivityTotal.toLocaleString('id-ID') }}</span>
-            <span class="kpi-badge badge-mint">{{ serviceCompletionRate }}% Service Reports Completed</span>
-          </div>
-
-          <div class="stacked-chart">
-            <div v-for="m in trendItems" :key="m.month" class="stacked-col">
-              <div class="stacked-total">
-                {{ (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0) }}
-              </div>
-              <div class="stacked-bars-wrap">
-                <div
-                  v-if="m.completed_reports > 0"
-                  class="stack-seg seg-teal"
-                  :style="{ height: stackSegmentHeight(m.completed_reports) }"
-                  :title="`Service Reports Completed: ${m.completed_reports}`"
-                />
-                <div
-                  v-if="m.job_orders > 0"
-                  class="stack-seg seg-sky"
-                  :style="{ height: stackSegmentHeight(m.job_orders) }"
-                  :title="`Job Orders: ${m.job_orders}`"
-                />
-                <div
-                  v-if="m.service_requests > 0"
-                  class="stack-seg seg-indigo"
-                  :style="{ height: stackSegmentHeight(m.service_requests) }"
-                  :title="`Service Requests: ${m.service_requests}`"
-                />
-                <div
-                  v-if="(m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0) === 0"
-                  class="stack-seg seg-empty"
-                />
-              </div>
-              <span class="stacked-month">{{ m.label }}</span>
+          <div v-if="selectedMonthData" class="month-inspector">
+            <div class="month-inspector-title">
+              Bulan <strong>{{ selectedMonthData.label }}</strong>:
+            </div>
+            <div class="month-inspector-stats">
+              <span class="mi-chip mi-indigo">
+                Services: <strong>{{ selectedMonthData.service_requests }}</strong>
+              </span>
+              <span class="mi-chip mi-sky">
+                Job Orders: <strong>{{ selectedMonthData.job_orders }}</strong>
+              </span>
+              <span class="mi-chip mi-emerald">
+                Completed: <strong>{{ selectedMonthData.completed_reports }}</strong>
+              </span>
             </div>
           </div>
 
+          <div class="stacked-chart">
+            <button
+              v-for="(m, idx) in trendItems"
+              :key="m.month"
+              type="button"
+              class="stacked-col"
+              :class="{ 'is-selected': idx === selectedMonthIdx }"
+              @mouseenter="selectedMonthIdx = idx"
+              @click="selectedMonthIdx = idx"
+            >
+              <span class="stacked-total">{{ monthTotalForFilter(m) }}</span>
+              <div class="stacked-bars-wrap">
+                <div
+                  v-if="(activeTrendSeries === 'all' || activeTrendSeries === 'completed') && m.completed_reports > 0"
+                  class="stack-seg seg-emerald"
+                  :style="{ height: stackSegmentHeight(m.completed_reports) }"
+                />
+                <div
+                  v-if="(activeTrendSeries === 'all' || activeTrendSeries === 'jo') && m.job_orders > 0"
+                  class="stack-seg seg-sky"
+                  :style="{ height: stackSegmentHeight(m.job_orders) }"
+                />
+                <div
+                  v-if="(activeTrendSeries === 'all' || activeTrendSeries === 'sr') && m.service_requests > 0"
+                  class="stack-seg seg-indigo"
+                  :style="{ height: stackSegmentHeight(m.service_requests) }"
+                />
+                <div
+                  v-if="monthTotalForFilter(m) === 0"
+                  class="stack-seg seg-empty"
+                />
+              </div>
+              <span class="stacked-month">{{ m.label.split(' ')[0] }}</span>
+            </button>
+          </div>
+
           <div class="chart-legend">
-            <span class="legend-item">
+            <button
+              type="button"
+              class="legend-btn"
+              :class="{ active: activeTrendSeries === 'sr', dimmed: activeTrendSeries !== 'all' && activeTrendSeries !== 'sr' }"
+              @click="toggleTrendSeries('sr')"
+            >
               <i class="legend-dot" style="background: #4f46e5" />
-              Service Requests
-            </span>
-            <span class="legend-item">
-              <i class="legend-dot" style="background: #0ea5e9" />
+              Services
+            </button>
+            <button
+              type="button"
+              class="legend-btn"
+              :class="{ active: activeTrendSeries === 'jo', dimmed: activeTrendSeries !== 'all' && activeTrendSeries !== 'jo' }"
+              @click="toggleTrendSeries('jo')"
+            >
+              <i class="legend-dot" style="background: #0284c7" />
               Job Orders
-            </span>
-            <span class="legend-item">
-              <i class="legend-dot" style="background: #14b8a6" />
+            </button>
+            <button
+              type="button"
+              class="legend-btn"
+              :class="{ active: activeTrendSeries === 'completed', dimmed: activeTrendSeries !== 'all' && activeTrendSeries !== 'completed' }"
+              @click="toggleTrendSeries('completed')"
+            >
+              <i class="legend-dot" style="background: #059669" />
               Service Reports Completed
-            </span>
+            </button>
           </div>
         </div>
 
-        <!-- Right: Job Orders by Type (Vertical Gradient Bar Chart) -->
-        <div class="sa-card panel-card clickable" @click="router.push('/customer-service/job-orders')">
+        <!-- Col 2: Vivid Multi-Color Job Orders Distribution -->
+        <div class="sa-card panel-card">
           <div class="panel-head">
             <div class="panel-title-wrap">
-              <span class="panel-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="panel-icon icon-violet">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                  <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+                  <rect x="8" y="2" width="8" height="4" rx="1" />
                 </svg>
               </span>
               <h2 class="panel-title">Job Orders Distribution</h2>
             </div>
-            <span class="panel-pill">{{ joCompletionRate }}% Completed</span>
+            <span class="panel-pill pill-emerald">{{ joCompletionRate }}% Completed</span>
           </div>
 
-          <div class="panel-hero">
-            <span class="panel-hero-val">{{ (svc?.job_orders.total ?? 0).toLocaleString('id-ID') }}</span>
-            <span class="panel-hero-sub">
-              In Progress {{ svc?.job_orders.in_progress ?? 0 }} · Scheduled {{ svc?.job_orders.scheduled ?? 0 }}
-            </span>
+          <div class="job-bar-callout">
+            <template v-if="activeJobBar">
+              <span class="jbc-dot" :style="{ background: activeJobBar.color }" />
+              <strong>{{ activeJobBar.label }}: {{ activeJobBar.value }} Job Orders</strong>
+              <span class="jbc-pct">({{ pct(activeJobBar.value, svc?.job_orders.total || 0) }}% dari total)</span>
+              <span class="jbc-hint">— Klik untuk buka</span>
+            </template>
+            <template v-else>
+              <span>Total <strong>{{ svc?.job_orders.total ?? 0 }}</strong> Job Orders</span>
+              <span class="jbc-pct">· In Progress <strong>{{ svc?.job_orders.in_progress ?? 0 }}</strong> · Scheduled <strong>{{ svc?.job_orders.scheduled ?? 0 }}</strong></span>
+            </template>
           </div>
 
           <div class="vbar-chart">
-            <div
+            <button
               v-for="(jb, idx) in jobTypeBars"
               :key="jb.label"
+              type="button"
               class="vbar-col"
+              :class="{ 'is-focused': activeJobBarIdx === idx }"
+              @mouseenter="activeJobBarIdx = idx; warm(jb.route)"
+              @mouseleave="activeJobBarIdx = null"
+              @click="go(jb.route)"
             >
-              <span class="vbar-count" :class="{ 'is-peak': idx === peakJobTypeIndex }">
+              <span class="vbar-count" :style="{ background: jb.softBg, color: jb.text }">
                 {{ jb.value }}
               </span>
               <div class="vbar-track">
                 <div
                   class="vbar-fill"
-                  :class="{ 'is-peak': idx === peakJobTypeIndex }"
-                  :style="{ height: verticalBarHeight(jb.value) }"
+                  :style="{ height: verticalBarHeight(jb.value), background: jb.color }"
                 />
               </div>
-              <span class="vbar-label" :class="{ 'is-peak': idx === peakJobTypeIndex }">
-                {{ jb.label }}
-              </span>
-            </div>
+              <span class="vbar-label">{{ jb.label }}</span>
+            </button>
           </div>
         </div>
-      </div>
 
-      <!-- Row 3: Service Reports Distribution (Semi-Donut) + Operational Modules Table -->
-      <div class="distribution-row">
-        <!-- Left: Service Reports Distribution -->
-        <div class="sa-card panel-card clickable" @click="router.push('/customer-service/service-reports')">
+        <!-- Col 3: Service Reports Semi-Donut + Colored Type Chips -->
+        <div
+          class="sa-card panel-card clickable"
+          @mouseenter="warm('/customer-service/service-reports')"
+          @click="go('/customer-service/service-reports')"
+        >
           <div class="panel-head">
             <div class="panel-title-wrap">
-              <span class="panel-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <span class="panel-icon icon-emerald">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                   <polyline points="14 2 14 8 20 8" />
                   <line x1="16" y1="13" x2="8" y2="13" />
@@ -630,231 +759,187 @@ const formattedGeneratedAt = computed(() => {
             <span class="panel-pill">Total {{ svc?.service_reports.total ?? 0 }}</span>
           </div>
 
-          <!-- 3 Accent Columns -->
-          <div class="dist-kpi-cols">
-            <div class="dist-kpi-item">
-              <span class="dist-kpi-head">
-                <i class="accent-bar" style="background: #4f46e5" />
-                Completed
-              </span>
-              <strong class="dist-kpi-num">{{ svc?.service_reports.completed ?? 0 }}</strong>
+          <div class="sr-top-split">
+            <div class="semi-donut-wrap">
+              <svg viewBox="0 0 180 100" class="semi-donut-svg">
+                <path
+                  d="M 16 88 A 74 74 0 0 1 164 88"
+                  fill="none"
+                  stroke="#e2e8f0"
+                  stroke-width="18"
+                />
+                <path
+                  d="M 16 88 A 74 74 0 0 1 164 88"
+                  fill="none"
+                  stroke="#f59e0b"
+                  :stroke-width="activeReportSeg === 'pending' ? 21 : 18"
+                  :stroke-dasharray="reportArcSegments.pendingDash"
+                  :stroke-dashoffset="reportArcSegments.pendingOffset"
+                />
+                <path
+                  d="M 16 88 A 74 74 0 0 1 164 88"
+                  fill="none"
+                  stroke="#2563eb"
+                  :stroke-width="activeReportSeg === 'active' ? 21 : 18"
+                  :stroke-dasharray="reportArcSegments.activeDash"
+                  :stroke-dashoffset="reportArcSegments.activeOffset"
+                />
+                <path
+                  d="M 16 88 A 74 74 0 0 1 164 88"
+                  fill="none"
+                  stroke="#059669"
+                  :stroke-width="activeReportSeg === 'completed' ? 21 : 18"
+                  :stroke-dasharray="reportArcSegments.completedDash"
+                />
+              </svg>
+              <div class="semi-donut-center">
+                <span class="semi-donut-pct" :style="{ color: semiDonutDisplay.color }">{{ semiDonutDisplay.pct }}%</span>
+                <span class="semi-donut-sub">{{ semiDonutDisplay.label }}</span>
+              </div>
             </div>
-            <div class="dist-kpi-item">
-              <span class="dist-kpi-head">
-                <i class="accent-bar" style="background: #0ea5e9" />
-                Active
-              </span>
-              <strong class="dist-kpi-num">{{ srActiveCount }}</strong>
-            </div>
-            <div class="dist-kpi-item">
-              <span class="dist-kpi-head">
-                <i class="accent-bar" style="background: #cbd5e1" />
-                Draft / Pending
-              </span>
-              <strong class="dist-kpi-num">{{ srPendingDraftCount }}</strong>
+
+            <div class="sr-status-boxes" @mouseleave="activeReportSeg = null">
+              <div
+                class="sr-stat-box"
+                style="background: #ecfdf5; border-color: #a7f3d0"
+                @mouseenter="activeReportSeg = 'completed'"
+              >
+                <span class="sr-stat-lbl" style="color: #065f46">Completed</span>
+                <strong class="sr-stat-num" style="color: #047857">{{ svc?.service_reports.completed ?? 0 }}</strong>
+              </div>
+              <div
+                class="sr-stat-box"
+                style="background: #eff6ff; border-color: #bfdbfe"
+                @mouseenter="activeReportSeg = 'active'"
+              >
+                <span class="sr-stat-lbl" style="color: #1e40af">Active</span>
+                <strong class="sr-stat-num" style="color: #1d4ed8">{{ srActiveCount }}</strong>
+              </div>
+              <div
+                class="sr-stat-box"
+                style="background: #fffbeb; border-color: #fde68a"
+                @mouseenter="activeReportSeg = 'pending'"
+              >
+                <span class="sr-stat-lbl" style="color: #92400e">Draft / Pending</span>
+                <strong class="sr-stat-num" style="color: #b45309">{{ srPendingDraftCount }}</strong>
+              </div>
             </div>
           </div>
 
-          <!-- Semi-Donut Gauge -->
-          <div class="semi-donut-wrap">
-            <svg viewBox="0 0 200 112" class="semi-donut-svg">
-              <path
-                d="M 24 98 A 76 76 0 0 1 176 98"
-                fill="none"
-                stroke="#f1f5f9"
-                stroke-width="18"
-                stroke-linecap="round"
-              />
-              <path
-                d="M 24 98 A 76 76 0 0 1 176 98"
-                fill="none"
-                stroke="#cbd5e1"
-                stroke-width="18"
-                :stroke-dasharray="reportArcSegments.pendingDash"
-                :stroke-dashoffset="reportArcSegments.pendingOffset"
-              />
-              <path
-                d="M 24 98 A 76 76 0 0 1 176 98"
-                fill="none"
-                stroke="#0ea5e9"
-                stroke-width="18"
-                :stroke-dasharray="reportArcSegments.activeDash"
-                :stroke-dashoffset="reportArcSegments.activeOffset"
-              />
-              <path
-                d="M 24 98 A 76 76 0 0 1 176 98"
-                fill="none"
-                stroke="#4f46e5"
-                stroke-width="18"
-                :stroke-dasharray="reportArcSegments.completedDash"
-              />
-            </svg>
-            <div class="semi-donut-center">
-              <span class="semi-donut-pct">{{ serviceCompletionRate }}%</span>
-              <span class="semi-donut-sub">Completion Rate</span>
-            </div>
-          </div>
-
-          <!-- Service Report Types (without Regular / Emergency, Maintenance -> Service Warranty) -->
           <div class="report-types-grid">
-            <div v-for="rt in reportTypeItems" :key="rt.label" class="rtype-chip">
-              <span class="rtype-name">{{ rt.label }}</span>
-              <strong class="rtype-val">{{ rt.value }}</strong>
-            </div>
-          </div>
-        </div>
-
-        <!-- Right: Operational & Master Modules Overview Table -->
-        <div class="sa-card panel-card">
-          <div class="panel-head">
-            <div class="panel-title-wrap">
-              <span class="panel-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="3" width="7" height="7" rx="1" />
-                  <rect x="14" y="3" width="7" height="7" rx="1" />
-                  <rect x="14" y="14" width="7" height="7" rx="1" />
-                  <rect x="3" y="14" width="7" height="7" rx="1" />
-                </svg>
+            <div
+              v-for="rt in reportTypeItems"
+              :key="rt.label"
+              class="rtype-chip"
+              :style="{ background: rt.bg }"
+            >
+              <span class="rtype-name">
+                <i class="legend-dot" :style="{ background: rt.color }" />
+                {{ rt.label }}
               </span>
-              <h2 class="panel-title">Module Overview</h2>
+              <strong class="rtype-val" :style="{ color: rt.color }">{{ rt.value }}</strong>
             </div>
-            <span class="panel-pill">Klik baris untuk membuka menu</span>
-          </div>
-
-          <div class="mod-table-wrap">
-            <table class="mod-table">
-              <thead>
-                <tr>
-                  <th>MODULE</th>
-                  <th>GROUP</th>
-                  <th>ACTIVE / COMPLETION</th>
-                  <th style="text-align: right">TOTAL</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="row in moduleOverviewRows"
-                  :key="row.name"
-                  class="mod-row"
-                  @click="router.push(row.route)"
-                >
-                  <td>
-                    <div class="mod-cell-main">
-                      <span class="mod-badge-icon" :style="{ background: row.bg, color: row.color }">
-                        <svg v-if="row.icon === 'box'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
-                        <svg v-else-if="row.icon === 'clipboard'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" /></svg>
-                        <svg v-else-if="row.icon === 'layers'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
-                        <svg v-else-if="row.icon === 'shield'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                        <svg v-else-if="row.icon === 'alert'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
-                        <svg v-else-if="row.icon === 'pin'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
-                        <svg v-else-if="row.icon === 'tool'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
-                        <svg v-else-if="row.icon === 'truck'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13" /><polygon points="16 8 20 8 23 11 23 16 16 16 16 8" /><circle cx="5.5" cy="18.5" r="2.5" /><circle cx="18.5" cy="18.5" r="2.5" /></svg>
-                        <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg>
-                      </span>
-                      <div>
-                        <div class="mod-name">{{ row.name }}</div>
-                        <div class="mod-detail">{{ row.detail }}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span class="mod-group-tag">{{ row.group }}</span>
-                  </td>
-                  <td>
-                    <div class="mod-rate-wrap">
-                      <div class="mod-rate-bar">
-                        <div
-                          class="mod-rate-fill"
-                          :style="{ width: `${row.rate}%`, background: row.color }"
-                        />
-                      </div>
-                      <span class="mod-rate-pct">{{ row.rate }}%</span>
-                    </div>
-                  </td>
-                  <td style="text-align: right">
-                    <strong class="mod-total">{{ row.total.toLocaleString('id-ID') }}</strong>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </div>
 
-      <!-- Row 4: Products Status Breakdown + Master Data & System -->
-      <div class="bottom-row">
-        <!-- Left: Products Status -->
-        <div class="sa-card panel-card clickable" @click="router.push('/master/units')">
-          <div class="panel-head">
-            <div class="panel-title-wrap">
-              <span class="panel-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z" />
-                </svg>
-              </span>
-              <h2 class="panel-title">Products Status</h2>
-            </div>
-            <span class="panel-pill">{{ md?.units.total ?? 0 }} Products</span>
+      <!-- ROW 3: Full-Width Compact 3-Column Module Overview Grid -->
+      <div class="sa-card panel-card">
+        <div class="panel-head wrap-head">
+          <div class="panel-title-wrap">
+            <span class="panel-icon icon-blue">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="14" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+              </svg>
+            </span>
+            <h2 class="panel-title">Module Overview</h2>
           </div>
 
-          <div class="hbar-list">
-            <div v-for="bar in unitStatusBars" :key="bar.label" class="hbar-row">
-              <div class="hbar-meta">
-                <span class="hbar-label">
-                  <i class="legend-dot" :style="{ background: bar.color }" />
-                  {{ bar.label }}
-                </span>
-                <span class="hbar-val">
-                  <strong>{{ bar.value }}</strong>
-                  <em>({{ pct(bar.value, md?.units.total || 0) }}%)</em>
-                </span>
-              </div>
-              <div class="hbar-track">
-                <div
-                  class="hbar-fill"
-                  :style="{ width: `${pct(bar.value, md?.units.total || 0)}%`, background: bar.color }"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div class="summary-tags">
-            <span class="summary-tag">Copier: <strong>{{ md?.units.copier ?? 0 }}</strong></span>
-            <span class="summary-tag">Computer: <strong>{{ md?.units.computer ?? 0 }}</strong></span>
-            <span class="summary-tag">External: <strong>{{ md?.units.external ?? 0 }}</strong></span>
+          <div class="mod-tabs" role="tablist">
+            <button
+              type="button"
+              class="mod-tab-btn"
+              :class="{ active: moduleGroupTab === 'all' }"
+              @click="moduleGroupTab = 'all'"
+            >
+              Semua ({{ moduleOverviewRows.length }})
+            </button>
+            <button
+              type="button"
+              class="mod-tab-btn"
+              :class="{ active: moduleGroupTab === 'sales_rental' }"
+              @click="moduleGroupTab = 'sales_rental'"
+            >
+              Sales &amp; Rental
+            </button>
+            <button
+              type="button"
+              class="mod-tab-btn"
+              :class="{ active: moduleGroupTab === 'services' }"
+              @click="moduleGroupTab = 'services'"
+            >
+              Services
+            </button>
+            <button
+              type="button"
+              class="mod-tab-btn"
+              :class="{ active: moduleGroupTab === 'master' }"
+              @click="moduleGroupTab = 'master'"
+            >
+              Technicians
+            </button>
           </div>
         </div>
 
-        <!-- Right: Master Data & System -->
-        <div class="sa-card panel-card">
-          <div class="panel-head">
-            <div class="panel-title-wrap">
-              <span class="panel-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg>
-              </span>
-              <h2 class="panel-title">Master Data &amp; System</h2>
-            </div>
-            <span class="panel-pill">Setup &amp; Access</span>
-          </div>
-
-          <div class="ref-grid">
-            <button
-              v-for="refCard in referenceMasterCards"
-              :key="refCard.label"
-              type="button"
-              class="ref-tile"
-              @click="router.push(refCard.route)"
-            >
-              <div class="ref-tile-top">
-                <span class="ref-tile-val">{{ refCard.count }}</span>
-                <span class="ref-tile-arrow">↗</span>
+        <div class="mod-grid-3">
+          <button
+            v-for="row in filteredModuleRows"
+            :key="row.name"
+            type="button"
+            class="mod-card"
+            @mouseenter="warm(row.route)"
+            @click="go(row.route)"
+          >
+            <div class="mod-card-top">
+              <div class="mod-item-left">
+                <span class="mod-badge-icon" :style="{ background: row.bg, color: row.color }">
+                  <svg v-if="row.icon === 'box'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
+                  <svg v-else-if="row.icon === 'clipboard'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" /></svg>
+                  <svg v-else-if="row.icon === 'layers'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
+                  <svg v-else-if="row.icon === 'shield'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+                  <svg v-else-if="row.icon === 'alert'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
+                  <svg v-else-if="row.icon === 'pin'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
+                  <svg v-else-if="row.icon === 'tool'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
+                  <svg v-else-if="row.icon === 'truck'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="1" y="3" width="15" height="13" /><polygon points="16 8 20 8 23 11 23 16 16 16 16 8" /><circle cx="5.5" cy="18.5" r="2.5" /><circle cx="18.5" cy="18.5" r="2.5" /></svg>
+                  <svg v-else width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg>
+                </span>
+                <div class="mod-text-wrap">
+                  <div class="mod-name">{{ row.name }}</div>
+                  <div class="mod-detail">{{ row.detail }}</div>
+                </div>
               </div>
-              <span class="ref-tile-label">{{ refCard.label }}</span>
-            </button>
-          </div>
+
+              <div class="mod-item-right">
+                <span class="mod-total-pill" :style="{ background: row.bg, color: row.color }">
+                  {{ row.total.toLocaleString('id-ID') }}
+                </span>
+                <span class="mod-go-arrow">↗</span>
+              </div>
+            </div>
+
+            <div class="mod-card-bottom">
+              <div class="mod-rate-bar">
+                <div
+                  class="mod-rate-fill"
+                  :style="{ width: `${row.rate}%`, background: row.color }"
+                />
+              </div>
+              <span class="mod-rate-pct">{{ row.rate }}% {{ row.rateLabel }}</span>
+            </div>
+          </button>
         </div>
       </div>
     </template>
@@ -865,8 +950,8 @@ const formattedGeneratedAt = computed(() => {
 .sa-dashboard {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding-bottom: 24px;
+  gap: 13px;
+  padding-bottom: 14px;
 }
 
 /* Header */
@@ -874,22 +959,22 @@ const formattedGeneratedAt = computed(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
 .sa-title {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: -0.02em;
   color: #0f172a;
   margin: 0;
 }
 
 .sa-subtitle {
-  font-size: 13px;
-  color: #64748b;
-  margin: 3px 0 0;
+  font-size: 13.5px;
+  color: #334155;
+  margin: 2px 0 0;
 }
 
 .sa-header-actions {
@@ -905,18 +990,18 @@ const formattedGeneratedAt = computed(() => {
   padding: 6px 12px;
   border-radius: 999px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  font-size: 12px;
-  color: #475569;
-  font-weight: 500;
+  border: 1.5px solid #cbd5e1;
+  font-size: 12.5px;
+  color: #1e293b;
+  font-weight: 600;
 }
 
 .sa-live-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #10b981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
 }
 
 .sa-refresh-btn {
@@ -925,18 +1010,18 @@ const formattedGeneratedAt = computed(() => {
   gap: 6px;
   padding: 7px 14px;
   border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #0f172a;
-  font-size: 12.5px;
-  font-weight: 600;
+  border: 1.5px solid #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: all 0.15s ease;
 }
 
 .sa-refresh-btn:hover:not(:disabled) {
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .sa-refresh-btn:disabled {
@@ -959,45 +1044,60 @@ const formattedGeneratedAt = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 18px;
-  border-radius: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
   background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
-  font-size: 13px;
+  border: 1.5px solid #fca5a5;
+  color: #991b1b;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
-/* Base Clean Card */
+/* Base Card */
 .sa-card {
   background: #ffffff;
-  border: 1px solid #e8eef5;
-  border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 6px 20px rgba(15, 23, 42, 0.02);
+  border: 1.5px solid #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 .clickable {
   cursor: pointer;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
 .clickable:hover {
   transform: translateY(-2px);
-  border-color: #cbd5e1;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  border-color: #94a3b8;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 
-/* Row 1: KPI Grid */
+/* ROW 1: Color-Accented KPI Cards */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px;
 }
 
 .kpi-card {
-  padding: 18px 20px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
+  border-top-width: 4px;
+}
+
+.theme-blue {
+  border-top-color: #2563eb;
+}
+.theme-emerald {
+  border-top-color: #059669;
+}
+.theme-amber {
+  border-top-color: #d97706;
+}
+.theme-violet {
+  border-top-color: #7c3aed;
 }
 
 .kpi-top {
@@ -1009,502 +1109,11 @@ const formattedGeneratedAt = computed(() => {
 .kpi-label-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.kpi-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  color: #475569;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.kpi-label {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #334155;
-}
-
-.kpi-arrow {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1px solid #e2e8f0;
-  color: #64748b;
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.kpi-card:hover .kpi-arrow {
-  background: #0f172a;
-  border-color: #0f172a;
-  color: #ffffff;
-}
-
-.kpi-main {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.kpi-value {
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  color: #0f172a;
-  line-height: 1.05;
-}
-
-.kpi-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.badge-mint {
-  background: #ecfdf5;
-  color: #059669;
-}
-
-.badge-amber {
-  background: #fffbeb;
-  color: #d97706;
-}
-
-.badge-rose {
-  background: #fef2f2;
-  color: #e11d48;
-}
-
-.kpi-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.kpi-meta strong {
-  color: #1e293b;
-  font-weight: 600;
-}
-
-.meta-sep {
-  color: #cbd5e1;
-}
-
-/* Shared Panel Card */
-.panel-card {
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.panel-title-wrap {
-  display: flex;
-  align-items: center;
   gap: 9px;
 }
 
+.kpi-icon,
 .panel-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  color: #475569;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.panel-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #0f172a;
-  margin: 0;
-}
-
-.panel-pill {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  color: #475569;
-}
-
-.panel-hero {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.panel-hero-val {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  color: #0f172a;
-  line-height: 1;
-}
-
-.panel-hero-sub {
-  font-size: 12.5px;
-  color: #64748b;
-}
-
-/* Row 2: Analytics Row */
-.analytics-row {
-  display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: 16px;
-}
-
-.stacked-chart {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 14px;
-  align-items: end;
-  padding-top: 8px;
-  min-height: 185px;
-}
-
-.stacked-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.stacked-total {
-  font-size: 12px;
-  font-weight: 700;
-  color: #334155;
-}
-
-.stacked-bars-wrap {
-  width: 100%;
-  max-width: 58px;
-  height: 144px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 10px;
-  background: #f8fafc;
-}
-
-.stack-seg {
-  width: 100%;
-  border-radius: 5px;
-  transition: height 0.35s ease;
-}
-
-.seg-indigo {
-  background: #4f46e5;
-}
-
-.seg-sky {
-  background: #0ea5e9;
-}
-
-.seg-teal {
-  background: #2dd4bf;
-}
-
-.seg-empty {
-  height: 6px;
-  background: #e2e8f0;
-}
-
-.stacked-month {
-  font-size: 12px;
-  color: #64748b;
-  font-weight: 500;
-  text-align: center;
-}
-
-.chart-legend {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 18px;
-  padding-top: 4px;
-  border-top: 1px solid #f1f5f9;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #475569;
-  font-weight: 500;
-}
-
-.legend-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 3px;
-  display: inline-block;
-}
-
-/* Vertical Gradient Bar Chart */
-.vbar-chart {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
-  align-items: end;
-  flex: 1;
-  min-height: 195px;
-  padding-top: 8px;
-}
-
-.vbar-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  height: 100%;
-  justify-content: flex-end;
-}
-
-.vbar-count {
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
-}
-
-.vbar-count.is-peak {
-  color: #0f172a;
-  font-weight: 700;
-}
-
-.vbar-track {
-  width: 100%;
-  max-width: 44px;
-  height: 144px;
-  display: flex;
-  align-items: flex-end;
-  background: transparent;
-}
-
-.vbar-fill {
-  width: 100%;
-  border-radius: 10px;
-  background: #eef2f7;
-  transition: height 0.35s ease, background 0.2s ease;
-}
-
-.vbar-fill.is-peak {
-  background: linear-gradient(180deg, #6366f1 0%, #4f46e5 100%);
-  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.25);
-}
-
-.vbar-col:hover .vbar-fill:not(.is-peak) {
-  background: #dbe4f0;
-}
-
-.vbar-label {
-  font-size: 11.5px;
-  color: #64748b;
-  font-weight: 500;
-  text-align: center;
-  line-height: 1.25;
-}
-
-.vbar-label.is-peak {
-  color: #0f172a;
-  font-weight: 700;
-}
-
-/* Row 3: Distribution + Module Table */
-.distribution-row {
-  display: grid;
-  grid-template-columns: 1fr 1.4fr;
-  gap: 16px;
-}
-
-.dist-kpi-cols {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.dist-kpi-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.dist-kpi-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.accent-bar {
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  display: inline-block;
-}
-
-.dist-kpi-num {
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-  padding-left: 9px;
-}
-
-.semi-donut-wrap {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  margin: 4px 0;
-}
-
-.semi-donut-svg {
-  width: 220px;
-  height: 122px;
-  overflow: visible;
-}
-
-.semi-donut-center {
-  position: absolute;
-  bottom: 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.semi-donut-pct {
-  font-size: 26px;
-  font-weight: 700;
-  color: #0f172a;
-  line-height: 1;
-}
-
-.semi-donut-sub {
-  font-size: 11.5px;
-  color: #64748b;
-  margin-top: 4px;
-}
-
-.report-types-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: auto;
-}
-
-.rtype-chip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid #eef2f6;
-}
-
-.rtype-name {
-  font-size: 11.5px;
-  color: #475569;
-  font-weight: 500;
-}
-
-.rtype-val {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-/* Module Overview Table */
-.mod-table-wrap {
-  overflow-x: auto;
-}
-
-.mod-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.mod-table th {
-  text-align: left;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: #64748b;
-  padding: 9px 10px;
-  background: #f8fafc;
-  border-bottom: 1px solid #eef2f6;
-}
-
-.mod-table th:first-child {
-  border-top-left-radius: 8px;
-  border-bottom-left-radius: 8px;
-}
-
-.mod-table th:last-child {
-  border-top-right-radius: 8px;
-  border-bottom-right-radius: 8px;
-}
-
-.mod-row {
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.mod-row:hover {
-  background: #f8fafc;
-}
-
-.mod-row td {
-  padding: 10px;
-  border-bottom: 1px solid #f1f5f9;
-  vertical-align: middle;
-}
-
-.mod-row:last-child td {
-  border-bottom: none;
-}
-
-.mod-cell-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.mod-badge-icon {
   width: 32px;
   height: 32px;
   border-radius: 9px;
@@ -1514,35 +1123,670 @@ const formattedGeneratedAt = computed(() => {
   flex-shrink: 0;
 }
 
-.mod-name {
-  font-size: 13px;
+.icon-blue {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.icon-emerald {
+  background: #d1fae5;
+  color: #047857;
+}
+.icon-amber {
+  background: #fef3c7;
+  color: #b45309;
+}
+.icon-violet {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.kpi-label {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.kpi-open-chip {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  transition: all 0.15s ease;
+}
+
+.kpi-card:hover .kpi-open-chip {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.kpi-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kpi-value {
+  font-size: 31px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #0f172a;
+  line-height: 1;
+}
+
+.kpi-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.badge-blue {
+  background: #dbeafe;
+  color: #1e40af;
+}
+.badge-emerald {
+  background: #d1fae5;
+  color: #065f46;
+}
+.badge-amber {
+  background: #fef3c7;
+  color: #92400e;
+}
+.badge-rose {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.kpi-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sub-chip {
+  font-size: 12px;
   font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.sub-chip strong {
+  font-weight: 800;
+}
+
+.chip-blue {
+  background: #eff6ff;
+  color: #1e40af;
+}
+.chip-emerald {
+  background: #ecfdf5;
+  color: #065f46;
+}
+.chip-violet {
+  background: #f5f3ff;
+  color: #5b21b6;
+}
+.chip-amber {
+  background: #fffbeb;
+  color: #92400e;
+}
+.chip-rose {
+  background: #fef2f2;
+  color: #991b1b;
+}
+.chip-slate {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+/* Shared Panel Card */
+.panel-card {
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wrap-head {
+  flex-wrap: wrap;
+}
+
+.panel-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0;
+}
+
+.panel-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+.pill-emerald {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+/* ROW 2: 3-Column Analytics Grid */
+.analytics-grid-3 {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1fr;
+  gap: 12px;
+}
+
+.month-inspector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  color: #1e293b;
+}
+
+.month-inspector-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mi-chip {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.mi-indigo {
+  background: #eef2ff;
+  color: #3730a3;
+}
+.mi-sky {
+  background: #e0f2fe;
+  color: #075985;
+}
+.mi-emerald {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.stacked-chart {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.stacked-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.stacked-col:hover,
+.stacked-col.is-selected {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.stacked-total {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.stacked-bars-wrap {
+  width: 100%;
+  max-width: 44px;
+  height: 104px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.stack-seg {
+  width: 100%;
+  border-radius: 4px;
+  transition: height 0.3s ease;
+}
+
+.seg-indigo {
+  background: #4f46e5;
+}
+.seg-sky {
+  background: #0284c7;
+}
+.seg-emerald {
+  background: #059669;
+}
+.seg-empty {
+  height: 5px;
+  background: #cbd5e1;
+}
+
+.stacked-month {
+  font-size: 12px;
+  color: #1e293b;
+  font-weight: 700;
+}
+
+.chart-legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1e293b;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.legend-btn:hover {
+  border-color: #4f46e5;
+  background: #f8fafc;
+}
+
+.legend-btn.active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.legend-btn.dimmed {
+  opacity: 0.48;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* Vivid Job Orders Vertical Chart */
+.job-bar-callout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  color: #1e293b;
+  min-height: 34px;
+}
+
+.jbc-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.jbc-pct {
+  color: #334155;
+  font-weight: 600;
+}
+
+.jbc-hint {
+  color: #2563eb;
+  font-weight: 700;
+}
+
+.vbar-chart {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  flex: 1;
+}
+
+.vbar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.vbar-col:hover,
+.vbar-col.is-focused {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  transform: translateY(-2px);
+}
+
+.vbar-count {
+  font-size: 13px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.vbar-track {
+  width: 100%;
+  max-width: 38px;
+  height: 112px;
+  display: flex;
+  align-items: flex-end;
+  background: #f1f5f9;
+  border-radius: 9px;
+  padding: 3px;
+}
+
+.vbar-fill {
+  width: 100%;
+  border-radius: 7px;
+  transition: height 0.3s ease;
+}
+
+.vbar-label {
+  font-size: 11.5px;
+  color: #0f172a;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.2;
+}
+
+/* Service Reports Compact Split */
+.sr-top-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.semi-donut-wrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.semi-donut-svg {
+  width: 158px;
+  height: 90px;
+  overflow: visible;
+}
+
+.semi-donut-center {
+  position: absolute;
+  bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.semi-donut-pct {
+  font-size: 24px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1;
+}
+
+.semi-donut-sub {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  margin-top: 2px;
+}
+
+.sr-status-boxes {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sr-stat-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sr-stat-box:hover {
+  transform: translateX(-2px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.sr-stat-lbl {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sr-stat-num {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.report-types-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: auto;
+}
+
+.rtype-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.rtype-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #1e293b;
+  font-weight: 700;
+}
+
+.rtype-val {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+/* ROW 3: Full-Width 3-Column Module Overview */
+.mod-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 9px;
+}
+
+.mod-tab-btn {
+  padding: 4px 11px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mod-tab-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.3);
+}
+
+.mod-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mod-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mod-card:hover {
+  background: #f8fafc;
+  border-color: #93c5fd;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.06);
+}
+
+.mod-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mod-item-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mod-text-wrap {
+  min-width: 0;
+}
+
+.mod-badge-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mod-name {
+  font-size: 13.5px;
+  font-weight: 700;
   color: #0f172a;
 }
 
 .mod-detail {
-  font-size: 11.5px;
-  color: #64748b;
+  font-size: 12px;
+  color: #334155;
+  font-weight: 500;
   margin-top: 1px;
 }
 
-.mod-group-tag {
-  font-size: 11.5px;
-  color: #475569;
-  font-weight: 500;
+.mod-item-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
-.mod-rate-wrap {
+.mod-total-pill {
+  font-size: 14.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 8px;
+  min-width: 38px;
+  text-align: center;
+}
+
+.mod-go-arrow {
+  font-size: 13px;
+  font-weight: 800;
+  color: #64748b;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.mod-card:hover .mod-go-arrow {
+  color: #2563eb;
+  transform: translate(2px, -2px);
+}
+
+.mod-card-bottom {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 130px;
 }
 
 .mod-rate-bar {
   flex: 1;
-  height: 5px;
-  background: #eef2f6;
+  height: 7px;
+  background: #e2e8f0;
   border-radius: 999px;
   overflow: hidden;
 }
@@ -1550,181 +1794,34 @@ const formattedGeneratedAt = computed(() => {
 .mod-rate-fill {
   height: 100%;
   border-radius: 999px;
-  transition: width 0.4s ease;
+  transition: width 0.35s ease;
 }
 
 .mod-rate-pct {
-  font-size: 12px;
-  color: #475569;
-  font-weight: 500;
-  min-width: 34px;
-}
-
-.mod-total {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-/* Row 4: Bottom Row */
-.bottom-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-.hbar-list {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.hbar-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.hbar-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 12.5px;
-}
-
-.hbar-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  font-size: 11.5px;
   color: #334155;
-  font-weight: 500;
-}
-
-.hbar-val {
-  color: #0f172a;
-  font-size: 12.5px;
-}
-
-.hbar-val em {
-  font-style: normal;
-  color: #64748b;
-  margin-left: 4px;
-}
-
-.hbar-track {
-  height: 7px;
-  background: #f1f5f9;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.hbar-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.4s ease;
-}
-
-.summary-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 4px;
-}
-
-.summary-tag {
-  font-size: 12px;
-  color: #475569;
-  background: #f8fafc;
-  border: 1px solid #eef2f6;
-  padding: 5px 11px;
-  border-radius: 8px;
-}
-
-.summary-tag strong {
-  color: #0f172a;
-}
-
-/* Reference Grid */
-.ref-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.ref-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 13px 14px;
-  border-radius: 12px;
-  border: 1px solid #eef2f6;
-  background: #f8fafc;
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
-}
-
-.ref-tile:hover {
-  background: #ffffff;
-  border-color: #cbd5e1;
-  transform: translateY(-1px);
-}
-
-.ref-tile-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.ref-tile-val {
-  font-size: 21px;
   font-weight: 700;
-  color: #0f172a;
-  line-height: 1;
-}
-
-.ref-tile-arrow {
-  font-size: 12px;
-  color: #94a3b8;
-  transition: color 0.15s ease;
-}
-
-.ref-tile:hover .ref-tile-arrow {
-  color: #4f46e5;
-}
-
-.ref-tile-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: #475569;
+  white-space: nowrap;
 }
 
 /* Responsive Breakpoints */
-@media (max-width: 1180px) {
-  .kpi-grid {
+@media (max-width: 1240px) {
+  .kpi-grid,
+  .mod-grid-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .analytics-row,
-  .distribution-row,
-  .bottom-row {
+  .analytics-grid-3 {
     grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 640px) {
-  .kpi-grid {
+@media (max-width: 680px) {
+  .kpi-grid,
+  .mod-grid-3 {
     grid-template-columns: 1fr;
   }
-  .report-types-grid,
-  .ref-grid {
+  .report-types-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .stacked-chart {
-    gap: 8px;
-  }
-  .vbar-chart {
-    gap: 6px;
   }
 }
 </style>

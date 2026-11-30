@@ -8,7 +8,7 @@ import { useMasterStore } from "@/composables/useMasterStore";
 import { usePermission } from "@/composables/usePermission";
 import { resources } from "@/services/resource.service";
 import type { ContractItem, TableColumn } from "@/types";
-import { BIAS_LOGO_DATA_URL } from "@/utils/logoData";
+import { getBiasLogoSync } from "@/utils/lazyLogo";
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute } from "vue-router";
 
@@ -610,7 +610,7 @@ function generateContractHTML(item: any): string {
           <!-- Header -->
           <div class="header">
             <div class="header-left">
-              <img class="header-logo" src="${BIAS_LOGO_DATA_URL}" alt="BiAS Logo" />
+              <img class="header-logo" src="${getBiasLogoSync()}" alt="BiAS Logo" />
               <div class="header-title-company">
                 <h1>PT. BIAS SURYA TEKNOLOGI</h1>
                 <h2>Your Office Solution</h2>

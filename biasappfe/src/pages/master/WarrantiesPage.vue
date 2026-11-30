@@ -15,7 +15,7 @@ import { formatDateDDMMYYYY } from '@/utils/format'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 
 const toast = useToast()
-const { customers, units, products, sales } = useMasterStore()
+const { warranties: storeWarranties, customers, units, products, sales, rents: storeRents } = useMasterStore()
 
 const columns: TableColumn[] = [
   { key: 'customer_id', label: 'Customer' },
@@ -39,36 +39,39 @@ const coverageOptions = [
   { value: 'product', label: 'Product / Spare Part' },
 ]
 
-const data = ref<Warranty[]>([])
-const rentals = ref<any[]>([])
+const data = ref<Warranty[]>((storeWarranties.value as Warranty[]) || [])
+const rentals = ref<any[]>((storeRents.value as any[]) || [])
+
+watch(storeWarranties, (val) => {
+  if (Array.isArray(val) && val.length > 0 && data.value.length === 0) {
+    data.value = val as Warranty[]
+  }
+})
 
 async function fetchData() {
   try {
-    const res = await resources.warranties.list()
-    data.value = res.data as any
+    const res = await resources.warranties.list(undefined, data.value.length === 0, true)
+    data.value = (res.data as any) || []
   } catch (error) {
     console.error('Failed to fetch warranties:', error)
-    toast.error('Failed to fetch warranty data: ' + ((error as any).message || 'Error'))
+    if (data.value.length === 0) {
+      toast.error('Failed to fetch warranty data: ' + ((error as any).message || 'Error'))
+    }
   }
 }
 
 async function fetchRentals() {
   try {
-    const res = await api.get<{ data: any[] }>('/rents')
+    const res = await api.get<{ data: any[] }>('/rents', false, true)
     rentals.value = res.data || []
   } catch (error) {
     console.error('Failed to fetch rentals for warranty source:', error)
-    toast.error('Gagal memuat data rentals untuk sumber warranty.')
   }
 }
 
 onMounted(async () => {
-  await Promise.all([
-    fetchData(),
-    fetchRentals(),
-    useMasterStore().ensureResourcesLoaded('/master/warranties'),
-    useMasterStore().ensureResourcesLoaded('/customer-service/sales'),
-  ])
+  await fetchData()
+  void fetchRentals()
 })
 
 const showModal = ref(false)

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useMasterStore } from "@/composables/useMasterStore";
-import { BIAS_LOGO_DATA_URL } from "@/utils/logoData";
+import { ensureBiasLogoLoaded } from "@/utils/lazyLogo";
 import biasLogoUrl from "@/assets/bias-logo.png";
 import { api } from "@/services/api";
 
@@ -260,7 +260,7 @@ export async function getDeliveryOrderHtml(item: any, autoPrint: boolean = false
   const assignerName = fullItem.assigner_name || fullItem.user?.name || fullItem.created_by?.name || "";
   const techName = fullItem.technician_name || (fullItem.technician ? (fullItem.technician.name || fullItem.technician.full_name) : "");
   const recipientName = fullItem.customer_name || fullItem.recipient_name || "";
-  const logoSrc = BIAS_LOGO_DATA_URL || biasLogoUrl;
+  const logoSrc = (await ensureBiasLogoLoaded()) || biasLogoUrl;
 
   const printScript = autoPrint
     ? `<script>window.onload = function() { setTimeout(function() { window.print(); }, 500); }<\/script>`

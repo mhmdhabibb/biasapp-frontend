@@ -145,7 +145,7 @@ watch(
 
   <aside class="sidebar" :class="{ 'sidebar-open': open }">
     <div class="sidebar-header" style="cursor: pointer" @click="navigate('/dashboard')">
-      <img class="sidebar-logo" src="@/assets/bias-logo.png" alt="BIAS" />
+      <img class="sidebar-logo" src="@/assets/bias-tracker-logo.png" alt="BIAS Tracker" decoding="sync" fetchpriority="high" />
       <span class="sidebar-app-name">{{ panelName }}</span>
     </div>
 
@@ -355,21 +355,30 @@ watch(
 .sidebar-header {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-lg) var(--space-base);
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px var(--space-base);
   border-bottom: 1px solid var(--color-border-light);
 }
 
 .sidebar-logo {
-  width: 32px;
-  height: 32px;
+  width: auto;
+  height: 36px;
+  max-width: 108px;
   object-fit: contain;
   flex-shrink: 0;
 }
 
 .sidebar-app-name {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-size: 11.5px;
+  font-weight: var(--font-weight-bold);
+  color: #1e3a8a;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  line-height: 1.2;
 }
 
 .sidebar-nav {

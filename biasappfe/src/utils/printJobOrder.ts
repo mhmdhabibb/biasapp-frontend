@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useMasterStore } from "@/composables/useMasterStore";
-import { BIAS_LOGO_DATA_URL } from "@/utils/logoData";
+import { ensureBiasLogoLoaded } from "@/utils/lazyLogo";
 import { getJobMemberTechIds } from "@/utils/jobTechnician";
 import biasLogoUrl from "@/assets/bias-logo.png";
 import { api } from "@/services/api";
@@ -47,7 +47,7 @@ export async function getJobOrderHtml(job: any, autoPrint: boolean = false): Pro
 
   const brand = unit.brand_id ? masterStore.findBrand(unit.brand_id) : (unit.brand || null);
 
-  const logoSrc = BIAS_LOGO_DATA_URL || biasLogoUrl;
+  const logoSrc = (await ensureBiasLogoLoaded()) || biasLogoUrl;
 
   let jobNo = fullJob.job_order_no || `JO-${fullJob.id || 'NEW'}`;
   if (fullJob.job_type === 'visit' || String(jobNo).startsWith('JOV') || fullJob.service_report?.service_type === 'copier') {

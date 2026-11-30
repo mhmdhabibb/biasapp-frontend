@@ -14,27 +14,23 @@ import type { TableColumn } from "@/types";
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-const SurveyPage = defineAsyncComponent(
-  () => import("@/pages/customer-service/SurveyPage.vue"),
-);
-const MaintenanceSchedulesPage = defineAsyncComponent(
-  () => import("@/pages/customer-service/MaintenanceSchedulesPage.vue"),
-);
-const StandaloneServiceHistoryPage = defineAsyncComponent(
-  () => import("@/pages/customer-service/StandaloneServiceHistoryPage.vue"),
-);
-const DeliveryMonitoringPage = defineAsyncComponent(
-  () => import("@/pages/customer-service/DeliveryMonitoringPage.vue"),
-);
-const CopierReportsPage = defineAsyncComponent(
-  () => import("@/pages/customer-service/CopierReportsPage.vue"),
-);
+const loadSurveyPage = () => import("@/pages/customer-service/SurveyPage.vue");
+const loadMaintenanceSchedulesPage = () => import("@/pages/customer-service/MaintenanceSchedulesPage.vue");
+const loadStandaloneServiceHistoryPage = () => import("@/pages/customer-service/StandaloneServiceHistoryPage.vue");
+const loadDeliveryMonitoringPage = () => import("@/pages/customer-service/DeliveryMonitoringPage.vue");
+const loadCopierReportsPage = () => import("@/pages/customer-service/CopierReportsPage.vue");
+
+const SurveyPage = defineAsyncComponent(loadSurveyPage);
+const MaintenanceSchedulesPage = defineAsyncComponent(loadMaintenanceSchedulesPage);
+const StandaloneServiceHistoryPage = defineAsyncComponent(loadStandaloneServiceHistoryPage);
+const DeliveryMonitoringPage = defineAsyncComponent(loadDeliveryMonitoringPage);
+const CopierReportsPage = defineAsyncComponent(loadCopierReportsPage);
 
 const toast = useToast();
 const { can } = usePermission();
 const route = useRoute();
 const router = useRouter();
-const { ensureResourcesLoaded } = useMasterStore();
+const { ensureResourcesLoaded, prefetchResourcesForPath } = useMasterStore();
 const {
   customers,
   units,
@@ -52,34 +48,61 @@ const {
 } = useMasterStore();
 
 const columns: TableColumn[] = [
-  { key: "request_no", label: "Request No", width: "160px" },
+  { key: "request_no", label: "Request No", width: "13%", nowrap: true },
   { key: "_company_name", label: "Company", wrap: true },
-  { key: "_pic_name", label: "PIC Name", width: "150px" },
-  { key: "request_date", label: "Request Date", width: "130px" },
-  { key: "status", label: "Status", width: "120px" },
-  { key: "_job_ref", label: "Job Ref", width: "130px" },
+  { key: "_pic_name", label: "PIC Name", width: "14%", wrap: true },
+  { key: "request_date", label: "Request Date", width: "12%" },
+  { key: "status", label: "Status", width: "12%" },
+  { key: "_job_ref", label: "Job Ref", width: "12%", nowrap: true },
 ];
 
 const externalColumns: TableColumn[] = [
-  { key: "request_no", label: "Request No", width: "160px" },
+  { key: "request_no", label: "Request No", width: "13%", nowrap: true },
   { key: "_company_name", label: "Company", wrap: true },
-  { key: "_external_unit", label: "Unit Luar", width: "160px", wrap: true },
-  { key: "request_date", label: "Request Date", width: "130px" },
-  { key: "status", label: "Status", width: "120px" },
-  { key: "_job_ref", label: "Job Ref", width: "130px" },
+  { key: "_external_unit", label: "Unit Luar", width: "16%", wrap: true },
+  { key: "request_date", label: "Request Date", width: "12%" },
+  { key: "status", label: "Status", width: "11%" },
+  { key: "_job_ref", label: "Job Ref", width: "11%", nowrap: true },
 ];
 
 type ServiceListTab = "internal" | "external" | "delivery" | "visit" | "survey" | "warranty" | "standalone";
-const serviceRequests = ref<any[]>([]);
+let cachedServiceRequests: any[] = [];
+if (typeof window !== "undefined") {
+  window.addEventListener("bias:auth-logout", () => {
+    cachedServiceRequests = [];
+  });
+}
+const serviceRequests = ref<any[]>(cachedServiceRequests);
 const showModal = ref(false);
 const listTab = ref<ServiceListTab>("internal");
+const visitedTabs = reactive<Set<ServiceListTab>>(new Set(["internal"]));
 const deliverySearchQuery = ref("");
 const validTabs: ServiceListTab[] = ["internal", "external", "delivery", "visit", "survey", "warranty", "standalone"];
 watch(() => route.query.tab, (tab) => {
   const t = String(tab || "") as ServiceListTab;
-  if (validTabs.includes(t)) listTab.value = t;
+  if (validTabs.includes(t)) {
+    listTab.value = t;
+    visitedTabs.add(t);
+  }
   if (route.query.q) deliverySearchQuery.value = String(route.query.q);
 }, { immediate: true });
+
+watch(listTab, (t) => {
+  visitedTabs.add(t);
+});
+
+const TAB_PREFETCH_PATH: Partial<Record<ServiceListTab, string>> = {
+  delivery: "/customer-service/delivery",
+  visit: "/customer-service/copier-reports",
+  survey: "/customer-service/surveys",
+  warranty: "/customer-service/maintenance",
+  standalone: "/customer-service/standalone-service-history",
+};
+
+function warmServiceTab(tab: ServiceListTab) {
+  const p = TAB_PREFETCH_PATH[tab];
+  if (p) void prefetchResourcesForPath(p);
+}
 const formTab = ref<"internal" | "external">("internal");
 const surveyTabRef = ref<any>(null);
 const warrantyTabRef = ref<any>(null);
@@ -801,10 +824,10 @@ watch(
   { deep: true },
 );
 
-async function fetchRequests() {
+async function fetchRequests(silent = false) {
   try {
-    const data = await api.get<{ data: any[] }>("/service-requests");
-    serviceRequests.value = data.data.map((r: any) => {
+    const data = await api.get<{ data: any[] }>("/service-requests", !silent && serviceRequests.value.length === 0, true);
+    const mapped = (data?.data || []).map((r: any) => {
       const row = {
         ...r,
         customer: r.customer?.name || "-",
@@ -816,9 +839,13 @@ async function fetchRequests() {
         _external_unit: externalUnitLabel(row),
       };
     });
+    cachedServiceRequests = mapped;
+    serviceRequests.value = mapped;
   } catch (error) {
     console.error("Failed to fetch data", error);
-    toast.error("Gagal memuat service requests. Silakan refresh halaman.");
+    if (!silent && serviceRequests.value.length === 0) {
+      toast.error("Gagal memuat service requests. Silakan refresh halaman.");
+    }
   }
 }
 
@@ -1114,15 +1141,21 @@ async function ensureFormData() {
 }
 
 onMounted(async () => {
-  isLoading.value = true;
+  const hasWarmData = serviceRequests.value.length > 0;
+  if (!hasWarmData) isLoading.value = true;
   try {
-    // Only block initial table render on the 50 service requests;
-    // auxiliary master data loads in the background for modals/dropdowns.
-    await fetchRequests();
+    await fetchRequests(hasWarmData);
   } finally {
     isLoading.value = false;
   }
-  void ensureResourcesLoaded(route.path);
+  // Pre-warm embedded tab JS chunks immediately after table paints so tab clicks are instant
+  setTimeout(() => {
+    void loadDeliveryMonitoringPage();
+    void loadCopierReportsPage();
+    void loadSurveyPage();
+    void loadMaintenanceSchedulesPage();
+    void loadStandaloneServiceHistoryPage();
+  }, 120);
   srTimer = setInterval(silentRefresh, 30000);
   window.addEventListener("focus", silentRefresh);
   window.addEventListener("bias:data-mutated", silentRefresh);
@@ -1138,7 +1171,7 @@ onUnmounted(() => {
 <template>
   <div class="sr-page">
     <PageHeader
-      title="Service Request Management"
+      title="Services"
       :button-label="activeAddButtonLabel"
       :permission="activeAddPermission"
       @add="openAdd"
@@ -1198,7 +1231,7 @@ onUnmounted(() => {
         :aria-selected="listTab === 'internal'"
         @click="listTab = 'internal'"
       >
-        Service Request Internal ({{ internalRequests.length }})
+        Services Internal ({{ internalRequests.length }})
       </button>
       <button
         type="button"
@@ -1208,7 +1241,7 @@ onUnmounted(() => {
         :aria-selected="listTab === 'external'"
         @click="listTab = 'external'"
       >
-        Service Request External ({{ externalRequests.length }})
+        Services External ({{ externalRequests.length }})
       </button>
       <button
         type="button"
@@ -1216,6 +1249,7 @@ onUnmounted(() => {
         class="sr-tab"
         :class="{ 'sr-tab--active': listTab === 'delivery' }"
         :aria-selected="listTab === 'delivery'"
+        @mouseenter="warmServiceTab('delivery')"
         @click="listTab = 'delivery'"
       >
         Delivery Order{{ deliveryCount !== null ? ` (${deliveryCount})` : "" }}
@@ -1226,6 +1260,7 @@ onUnmounted(() => {
         class="sr-tab"
         :class="{ 'sr-tab--active': listTab === 'visit' }"
         :aria-selected="listTab === 'visit'"
+        @mouseenter="warmServiceTab('visit')"
         @click="listTab = 'visit'"
       >
         Visit{{ visitCount !== null ? ` (${visitCount})` : "" }}
@@ -1236,6 +1271,7 @@ onUnmounted(() => {
         class="sr-tab"
         :class="{ 'sr-tab--active': listTab === 'survey' }"
         :aria-selected="listTab === 'survey'"
+        @mouseenter="warmServiceTab('survey')"
         @click="listTab = 'survey'"
       >
         Survey{{ surveyCount !== null ? ` (${surveyCount})` : "" }}
@@ -1246,6 +1282,7 @@ onUnmounted(() => {
         class="sr-tab"
         :class="{ 'sr-tab--active': listTab === 'warranty' }"
         :aria-selected="listTab === 'warranty'"
+        @mouseenter="warmServiceTab('warranty')"
         @click="listTab = 'warranty'"
       >
         Service Warranty{{ warrantyCount !== null ? ` (${warrantyCount})` : "" }}
@@ -1256,6 +1293,7 @@ onUnmounted(() => {
         class="sr-tab"
         :class="{ 'sr-tab--active': listTab === 'standalone' }"
         :aria-selected="listTab === 'standalone'"
+        @mouseenter="warmServiceTab('standalone')"
         @click="listTab = 'standalone'"
       >
         Stand Alone{{ standaloneCount !== null ? ` (${standaloneCount})` : "" }}
@@ -1263,7 +1301,7 @@ onUnmounted(() => {
     </div>
 
     <DataTable
-      v-if="listTab === 'internal' || listTab === 'external'"
+      v-show="listTab === 'internal' || listTab === 'external'"
       :columns="tableColumns"
       :data="displayedRequests"
       :loading="isLoading"
@@ -1463,31 +1501,34 @@ onUnmounted(() => {
       </template>
     </DataTable>
 
-    <DeliveryMonitoringPage :initial-search="deliverySearchQuery"
-      v-else-if="listTab === 'delivery'"
-      embedded
-      @count="deliveryCount = $event"
-    />
-    <div v-else-if="listTab === 'visit'" class="sr-embedded">
+    <div v-if="visitedTabs.has('delivery')" v-show="listTab === 'delivery'">
+      <DeliveryMonitoringPage
+        :initial-search="deliverySearchQuery"
+        embedded
+        @count="deliveryCount = $event"
+      />
+    </div>
+    <div v-if="visitedTabs.has('visit')" v-show="listTab === 'visit'" class="sr-embedded">
       <CopierReportsPage
         embedded
         @count="visitCount = $event"
       />
     </div>
-    <div v-else-if="listTab === 'survey'" class="sr-embedded">
+    <div v-if="visitedTabs.has('survey')" v-show="listTab === 'survey'" class="sr-embedded">
       <SurveyPage
         ref="surveyTabRef"
         embedded
         @count="surveyCount = $event"
       />
     </div>
-    <MaintenanceSchedulesPage
-      v-else-if="listTab === 'warranty'"
-      ref="warrantyTabRef"
-      embedded
-      @count="warrantyCount = $event"
-    />
-    <div v-else-if="listTab === 'standalone'" class="sr-embedded">
+    <div v-if="visitedTabs.has('warranty')" v-show="listTab === 'warranty'">
+      <MaintenanceSchedulesPage
+        ref="warrantyTabRef"
+        embedded
+        @count="warrantyCount = $event"
+      />
+    </div>
+    <div v-if="visitedTabs.has('standalone')" v-show="listTab === 'standalone'" class="sr-embedded">
       <StandaloneServiceHistoryPage
         ref="standaloneTabRef"
         embedded
@@ -2092,20 +2133,36 @@ onUnmounted(() => {
   color: #fff;
 }
 
-/* Satu baris + tidak ada scroll kanan/kiri */
+/* Satu baris + pas mengikuti lebar layar agar kolom ACTION selalu terlihat utuh */
 .sr-page {
   width: 100%;
   max-width: 100%;
   overflow-x: hidden;
 }
 .sr-page :deep(.table-scroll) {
-  overflow-x: hidden !important;
+  overflow-x: auto !important;
   min-width: 0 !important;
 }
 .sr-page :deep(.data-table) {
   min-width: 0 !important;
   width: 100% !important;
   table-layout: fixed;
+}
+.sr-page :deep(.data-table th),
+.sr-page :deep(.data-table td) {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.sr-page :deep(.data-table .th-actions),
+.sr-page :deep(.data-table .td-actions) {
+  width: 164px !important;
+  min-width: 164px !important;
+}
+.sr-page :deep(.data-table .action-btn) {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
 }
 .sr-page :deep(.req-no-cell) {
   white-space: nowrap;

@@ -361,7 +361,13 @@ function isNowrapColumn(col: TableColumn): boolean {
             >
               {{ col.label }}
             </th>
-            <th v-if="showActionsColumn" class="th-actions">ACTION</th>
+            <th
+              v-if="showActionsColumn"
+              class="th-actions"
+              :style="showHardDelete && isSuperadmin ? { width: '196px', minWidth: '188px' } : {}"
+            >
+              ACTION
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -438,11 +444,17 @@ function isNowrapColumn(col: TableColumn): boolean {
             <th
               v-for="col in columns"
               :key="col.key"
-              :style="col.width ? { width: col.width, minWidth: col.width, maxWidth: col.width } : {}"
+              :style="col.width ? { width: col.width, maxWidth: col.width } : {}"
             >
               {{ col.label }}
             </th>
-            <th v-if="showActionsColumn" class="th-actions">ACTION</th>
+            <th
+              v-if="showActionsColumn"
+              class="th-actions"
+              :style="showHardDelete && isSuperadmin ? { width: '196px', minWidth: '188px' } : {}"
+            >
+              ACTION
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -469,7 +481,7 @@ function isNowrapColumn(col: TableColumn): boolean {
                 'cell-nowrap': isNowrapColumn(col),
                 'cell-wrap': !isNowrapColumn(col)
               }"
-              :style="col.width ? { width: col.width, minWidth: col.width } : {}"
+              :style="col.width ? (isNowrapColumn(col) ? { width: col.width } : { width: col.width, maxWidth: col.width }) : {}"
               :data-label="col.label"
             >
               <slot :name="`cell-${col.key}`" :value="row[col.key]" :row="row" :item="row">
@@ -478,128 +490,135 @@ function isNowrapColumn(col: TableColumn): boolean {
                 </slot>
               </slot>
             </td>
-            <td v-if="showActionsColumn" class="td-actions">
-              <slot name="actions" :row="row" :item="row">
-                <slot name="cell(actions)" :row="row" :item="row">
-                  <slot name="cell-actions" :row="row" :item="row">
-                <button
-                  v-if="showDetail"
-                  class="action-btn action-btn--detail"
-                  :title="detailTitle || 'View Detail'"
-                  @click.stop="$emit('detail', row)"
-                >
-                  <svg
-                    v-if="detailIcon === 'tracking'"
-                    class="action-icon"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+            <td
+              v-if="showActionsColumn"
+              class="td-actions"
+              :style="showHardDelete && isSuperadmin ? { width: '196px', minWidth: '188px' } : {}"
+              @click.stop
+            >
+              <div class="td-actions-inner">
+                <slot name="actions" :row="row" :item="row">
+                  <slot name="cell(actions)" :row="row" :item="row">
+                    <slot name="cell-actions" :row="row" :item="row">
+                  <button
+                    v-if="showDetail"
+                    class="action-btn action-btn--detail"
+                    :title="detailTitle || 'View Detail'"
+                    @click.stop="$emit('detail', row)"
                   >
-                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="9" cy="7" r="4"></circle>
-                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                  </svg>
-                  <svg
-                    v-else
-                    class="action-icon"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    <svg
+                      v-if="detailIcon === 'tracking'"
+                      class="action-icon"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                      <circle cx="9" cy="7" r="4"></circle>
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    </svg>
+                    <svg
+                      v-else
+                      class="action-icon"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
+                      ></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                  </button>
+                  <button
+                    v-if="showEdit"
+                    class="action-btn action-btn--edit"
+                    title="Edit"
+                    @click.stop="$emit('edit', row)"
                   >
-                    <path
-                      d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-                    ></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                </button>
-                <button
-                  v-if="showEdit"
-                  class="action-btn action-btn--edit"
-                  title="Edit"
-                  @click.stop="$emit('edit', row)"
-                >
-                  <svg
-                    class="action-icon"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    <svg
+                      class="action-icon"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"
+                      ></path>
+                      <path
+                        d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"
+                      ></path>
+                    </svg>
+                  </button>
+                  <button
+                    v-if="showDelete"
+                    class="action-btn action-btn--delete"
+                    title="Delete"
+                    @click.stop="$emit('delete', row)"
                   >
-                    <path
-                      d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"
-                    ></path>
-                    <path
-                      d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"
-                    ></path>
-                  </svg>
-                </button>
-                <button
-                  v-if="showDelete"
-                  class="action-btn action-btn--delete"
-                  title="Delete"
-                  @click.stop="$emit('delete', row)"
-                >
-                  <svg
-                    class="action-icon"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    <svg
+                      class="action-icon"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path
+                        d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"
+                      ></path>
+                      <line x1="10" y1="11" x2="10" y2="17"></line>
+                      <line x1="14" y1="11" x2="14" y2="17"></line>
+                    </svg>
+                  </button>
+                  <button
+                    v-if="showHardDelete && isSuperadmin"
+                    class="action-btn action-btn--hard"
+                    title="Hapus permanen dari database (superadmin)"
+                    @click.stop="$emit('hard-delete', row)"
                   >
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path
-                      d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"
-                    ></path>
-                    <line x1="10" y1="11" x2="10" y2="17"></line>
-                    <line x1="14" y1="11" x2="14" y2="17"></line>
-                  </svg>
-                </button>
-                <button
-                  v-if="showHardDelete && isSuperadmin"
-                  class="action-btn action-btn--hard"
-                  title="Hapus permanen dari database (superadmin)"
-                  @click.stop="$emit('hard-delete', row)"
-                >
-                  <svg
-                    class="action-icon"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path
-                      d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"
-                    ></path>
-                    <line x1="12" y1="11" x2="12" y2="17"></line>
-                  </svg>
-                </button>
+                    <svg
+                      class="action-icon"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path
+                        d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"
+                      ></path>
+                      <line x1="12" y1="11" x2="12" y2="17"></line>
+                    </svg>
+                  </button>
+                    </slot>
                   </slot>
                 </slot>
-              </slot>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -861,18 +880,30 @@ function isNowrapColumn(col: TableColumn): boolean {
 }
 
 .th-actions {
-  width: 110px;
-  min-width: 110px;
+  width: 164px;
+  min-width: 152px;
+  white-space: nowrap;
   text-align: center;
+  padding: 10px 14px 10px 10px;
 }
 
 .td-actions {
-  display: flex;
+  display: table-cell !important;
+  width: 164px;
+  min-width: 152px;
+  white-space: nowrap !important;
+  text-align: center;
+  vertical-align: middle;
+  padding: 8px 14px 8px 10px;
+}
+
+.td-actions-inner {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  flex-wrap: nowrap !important;
   white-space: nowrap;
-  width: 110px;
 }
 
 .action-btn {

@@ -119,6 +119,7 @@ const CRITICAL_RESOURCES = [
 
 const PAGE_RESOURCE_MAP: Record<string, string[]> = {
   // Dashboards (All Roles)
+  "/superadmin/dashboard": [],
   "/customer-service/dashboard": ["serviceRequests", "jobOrders", "serviceReports", "contractItems", "serviceSpareparts", "warrantyClaims", "rents"],
   "/accounting/dashboard": ["serviceSpareparts", "purchaseOrders", "deliveryOrders", "rentalInvoices", "salesInvoices"],
   "/technician/dashboard": ["jobOrders", "serviceReports", "technicians", "customers", "units", "sparepartRequests"],
@@ -133,6 +134,7 @@ const PAGE_RESOURCE_MAP: Record<string, string[]> = {
   "/customer-service/job-orders": ["units", "brands", "unitTypes", "products", "technicians", "customers"],
   "/customer-service/service-requests": ["customers", "units", "sales", "deliveryOrders", "jobOrders", "serviceReports", "contractItems", "rents", "products", "brands", "unitTypes", "technicians"],
   "/customer-service/monthly-meter-readings": ["monthlyMeterReadings", "contractItems", "units", "customers", "serviceReports", "brands", "unitTypes"],
+  "/customer-service/atlas-great": [],
   "/customer-service/payments": ["payments", "rentalInvoices", "salesInvoices", "customers"],
   "/customer-service/warranty-claims": ["warrantyClaims", "units", "customers", "warranties"],
   "/customer-service/sparepart-request": ["sparepartRequests", "serviceReports", "purchaseOrders", "units", "customers", "products"],
@@ -153,9 +155,9 @@ const PAGE_RESOURCE_MAP: Record<string, string[]> = {
   "/accounting/purchase-orders": ["purchaseOrders", "suppliers", "products"],
   "/accounting/delivery-orders": ["deliveryOrders", "purchaseOrders", "customers"],
   "/accounting/sparepart-requests": ["sparepartRequests", "purchaseOrders", "serviceReports", "technicians", "units", "customers", "products"],
+  "/accounting/stock-control": [],
 
   // Technician Operational Pages
-  "/technician/dashboard": ["jobOrders", "serviceReports", "technicians", "customers", "units", "products", "sparepartRequests"],
   "/technician/call-services/:id/copier-report": ["serviceReports", "contractItems", "monthlyMeterReadings", "units", "customers", "technicians", "paperSizes", "paperTypes", "jobOrders", "brands", "unitTypes"],
   "/technician/call-services/:id/service-report": ["serviceReports", "jobOrders", "technicians", "units", "customers", "products", "sparepartRequests", "brands", "unitTypes"],
   "/technician/call-services/:id/technical-report": ["serviceReports", "jobOrders", "technicians", "units", "customers", "products", "sparepartRequests", "brands", "unitTypes"],
@@ -189,6 +191,34 @@ const PAGE_RESOURCE_MAP: Record<string, string[]> = {
   "/master/contracts": ["contracts", "contractItems", "customers"],
   "/master/system-settings": ["systemSettings"],
   "/master/notifications": ["notifications"],
+};
+
+// Primary viewport resources: only the 0-4 resources required to paint the
+// initial table/cards immediately. Remaining resources in PAGE_RESOURCE_MAP
+// are deferred silently in Wave 2 so they never block sockets or skeletons.
+const PAGE_PRIMARY_MAP: Record<string, string[]> = {
+  "/superadmin/dashboard": [],
+  "/customer-service/rentals": ["rents", "customers", "deliveryOrders"],
+  "/customer-service/rental-invoices": ["rentalInvoices", "customers", "rents"],
+  "/customer-service/sales": ["sales", "customers", "deliveryOrders"],
+  "/customer-service/sales-invoices": ["salesInvoices", "customers", "sales"],
+  "/customer-service/service-reports": ["serviceReports", "customers", "technicians", "units"],
+  "/customer-service/contract-items": ["contractItems", "customers", "units"],
+  "/customer-service/job-orders": ["technicians", "customers"],
+  "/customer-service/service-requests": [],
+  "/customer-service/monthly-meter-readings": ["monthlyMeterReadings", "contractItems", "customers", "units"],
+  "/customer-service/sparepart-request": ["sparepartRequests", "customers", "products"],
+  "/customer-service/maintenance": ["serviceReports", "customers", "technicians", "units"],
+  "/customer-service/copier-reports": ["serviceReports", "customers", "technicians", "units"],
+  "/customer-service/standalone-service-history": ["deliveryOrders", "jobOrders", "customers", "technicians"],
+  "/customer-service/surveys": ["customers", "technicians"],
+  "/accounting/sparepart-requests": ["sparepartRequests", "purchaseOrders", "customers"],
+  "/technician/call-services": ["jobOrders", "deliveryOrders", "customers", "units"],
+  "/technician/maintenance": ["jobOrders", "serviceReports", "customers", "units"],
+  "/technician/service-history": ["serviceReports", "customers", "units"],
+  "/master/customers": ["customers"],
+  "/master/units": ["units", "brands", "unitTypes"],
+  "/master/warranties": ["warranties", "customers", "units"],
 };
 
 export function useMasterStore() {
@@ -446,65 +476,146 @@ export function useMasterStore() {
     return runSyncTasks(notLoaded, tracksLoading);
   }
 
-  function getResourcesForPath(path: string): string[] {
-    if (!path) return [];
-    // 1. Direct exact match
-    if (PAGE_RESOURCE_MAP[path]) {
-      return PAGE_RESOURCE_MAP[path];
-    }
-    // 2. Pattern match for parameterized routes (e.g. :id)
-    for (const [key, val] of Object.entries(PAGE_RESOURCE_MAP)) {
+  function resolveMapKey(map: Record<string, string[]>, path: string): string | null {
+    if (!path) return null;
+    if (Object.prototype.hasOwnProperty.call(map, path)) return path;
+    for (const key of Object.keys(map)) {
       if (key.includes(':')) {
         const regexStr = '^' + key.replace(/:[a-zA-Z0-9_]+/g, '[^/]+') + '$';
-        if (new RegExp(regexStr).test(path)) {
-          return val;
-        }
+        if (new RegExp(regexStr).test(path)) return key;
       }
     }
-    // 3. Longest prefix match for subpaths (sorted by key length descending)
-    const sortedKeys = Object.keys(PAGE_RESOURCE_MAP)
+    const sortedKeys = Object.keys(map)
       .filter((k) => !k.includes(':'))
       .sort((a, b) => b.length - a.length);
     for (const key of sortedKeys) {
-      if (path.startsWith(key)) {
-        return PAGE_RESOURCE_MAP[key];
-      }
+      if (path.startsWith(key)) return key;
     }
-    return [];
+    return null;
+  }
+
+  function getResourcesForPath(path: string): string[] {
+    const key = resolveMapKey(PAGE_RESOURCE_MAP, path);
+    return key ? PAGE_RESOURCE_MAP[key] : [];
+  }
+
+  function getPrimaryResourcesForPath(path: string): string[] {
+    const pKey = resolveMapKey(PAGE_PRIMARY_MAP, path);
+    if (pKey) return PAGE_PRIMARY_MAP[pKey];
+    return getResourcesForPath(path);
   }
 
   function ensureResourcesLoaded(path: string) {
-    const needed = getResourcesForPath(path);
-    // Only load what this active page actually requires instead of flooding
-    // the network queue with 8-10 unrelated critical master resources.
-    const targetResources = needed.length > 0 ? needed : (CRITICAL_RESOURCES as unknown as string[]);
+    const matchedKey = resolveMapKey(PAGE_RESOURCE_MAP, path);
+    // Do NOT flood the network with 9 CRITICAL_RESOURCES when a page explicitly
+    // manages its own endpoint (e.g. /superadmin/dashboard) or is unmapped.
+    if (!matchedKey) return Promise.resolve();
 
-    const notLoaded = targetResources.filter((r) => !loadedResources.value.has(r));
-    const loadPromise = notLoaded.length > 0
-      // First visit: track initial requests so list pages can show skeleton rows.
-      ? runSyncTasks(notLoaded, true)
+    const allNeeded = PAGE_RESOURCE_MAP[matchedKey] || [];
+    if (allNeeded.length === 0) return Promise.resolve();
+
+    const primary = getPrimaryResourcesForPath(path);
+    const primarySet = new Set(primary);
+    const secondary = allNeeded.filter((r) => !primarySet.has(r));
+
+    const primaryMissing = primary.filter((r) => !loadedResources.value.has(r));
+    const secondaryMissing = secondary.filter((r) => !loadedResources.value.has(r));
+
+    // Wave 1: Load ONLY primary viewport resources immediately so the table
+    // renders in 1 round-trip without waiting on secondary modal dropdowns.
+    const loadPromise = primaryMissing.length > 0
+      ? runSyncTasks(primaryMissing, true)
       : Promise.resolve();
 
-    // Resources already in memory render INSTANTLY from the shared store.
-    // Silently revalidate only the ones older than 30s (no skeleton, no
-    // cache bypass, and never resources that are still loading).
-    const stale = targetResources.filter(
+    // Wave 2: Defer secondary lookup resources silently (tracksLoading=false)
+    // after Wave 1 settles + 180ms breathing room for the page's own endpoint.
+    if (secondaryMissing.length > 0) {
+      void loadPromise.finally(() => {
+        setTimeout(() => {
+          const stillMissing = secondaryMissing.filter(
+            (r) => !loadedResources.value.has(r) && !pendingLoads.has(r),
+          );
+          if (stillMissing.length > 0) {
+            void runSyncTasks(stillMissing, false);
+          }
+        }, 180);
+      });
+    }
+
+    // Silently revalidate stale primary resources already in memory.
+    const stalePrimary = primary.filter(
       (r) => loadedResources.value.has(r) && !pendingLoads.has(r) && isStale(r, STALE_AFTER_MS),
     );
-    if (stale.length > 0) void refreshOnly(stale, false);
+    if (stalePrimary.length > 0) void refreshOnly(stalePrimary, false);
 
     return loadPromise;
   }
 
   /**
-   * Background prefetch (e.g. on menu hover): loads a page's missing resources
-   * silently so the page renders with data immediately when opened.
+   * Background prefetch (e.g. on menu/card hover): warms ONLY the primary
+   * viewport resources silently so the page renders instantaneously on click
+   * without flooding sockets when hovering multiple links.
    */
   function prefetchResourcesForPath(path: string) {
-    const needed = getResourcesForPath(path);
-    const notLoaded = needed.filter((r) => !loadedResources.value.has(r) && !pendingLoads.has(r));
+    const primary = getPrimaryResourcesForPath(path);
+    const notLoaded = primary.filter((r) => !loadedResources.value.has(r) && !pendingLoads.has(r));
     if (notLoaded.length === 0) return Promise.resolve();
     return runSyncTasks(notLoaded, false);
+  }
+
+  let idleWarmRunning = false;
+  function warmMenuResourcesWhenIdle(paths: string[]) {
+    if (typeof window === "undefined" || idleWarmRunning) return;
+    const conn = (navigator as any).connection;
+    if (conn?.saveData || /2g/.test(String(conn?.effectiveType || ""))) return;
+
+    const seen = new Set<string>();
+    const queue: string[] = [];
+    for (const p of paths) {
+      for (const r of getPrimaryResourcesForPath(p)) {
+        if (!seen.has(r) && !loadedResources.value.has(r) && !pendingLoads.has(r)) {
+          seen.add(r);
+          queue.push(r);
+        }
+      }
+    }
+    if (queue.length === 0) return;
+
+    idleWarmRunning = true;
+    const schedule = (cb: () => void) => {
+      if ("requestIdleCallback" in window) {
+        (window as any).requestIdleCallback(cb, { timeout: 2500 });
+      } else {
+        setTimeout(cb, 300);
+      }
+    };
+
+    const step = () => {
+      if (!authStore.token) {
+        idleWarmRunning = false;
+        return;
+      }
+      const batch: string[] = [];
+      while (queue.length > 0 && batch.length < 2) {
+        const nextRes = queue.shift()!;
+        if (!loadedResources.value.has(nextRes) && !pendingLoads.has(nextRes)) {
+          batch.push(nextRes);
+        }
+      }
+      if (batch.length === 0) {
+        idleWarmRunning = false;
+        return;
+      }
+      void runSyncTasks(batch, false).finally(() => {
+        if (queue.length === 0) {
+          idleWarmRunning = false;
+          return;
+        }
+        setTimeout(() => schedule(step), 220);
+      });
+    };
+
+    setTimeout(() => schedule(step), 1500);
   }
 
   function currentPathResources() {
@@ -879,6 +990,7 @@ export function useMasterStore() {
     loadResourcesForPage,
     ensureResourcesLoaded,
     prefetchResourcesForPath,
+    warmMenuResourcesWhenIdle,
     findCustomer,
     findTechnician,
     findUnit,
