@@ -200,7 +200,6 @@ const selectedCustomerCategory = computed(() => {
   return (c as any)?.category || 'Corporate'
 })
 
-import { watch } from 'vue'
 watch(() => form.value.customer_id, async (newVal, oldVal) => {
   if (oldVal !== null) form.value.unit_id = null
   if (newVal) {
