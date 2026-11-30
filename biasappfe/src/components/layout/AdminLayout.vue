@@ -78,6 +78,7 @@ function onVisibleTab() {
 
 const pageTitle = computed(() => {
   const titles: Record<string, string> = {
+    "/superadmin/dashboard": "Superadmin Dashboard",
     "/master/users": "Users",
     "/master/roles": "Roles",
     "/master/permissions": "Permissions",
