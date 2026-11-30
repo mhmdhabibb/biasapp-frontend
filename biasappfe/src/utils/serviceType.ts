@@ -26,7 +26,6 @@ export const SERVICE_TYPE_LABELS: Record<string, string> = {
   meter_reading: "Meter Reading",
   copier: "Copier",
   delivery: "Delivery",
-  relocation: "Relocation",
 };
 
 export function formatServiceTypeLabel(type?: string | null): string {

@@ -78,8 +78,8 @@ const serviceTypeOptions = [
   { value: 'copier', label: 'Copier' },
   { value: 'corrective', label: 'Corrective' },
   { value: 'preventive', label: 'Preventive' },
+  { value: 'troubleshooting', label: 'Troubleshooting' },
   { value: 'installation', label: 'Installation' },
-  { value: 'relocation', label: 'Relocation' },
   { value: 'delivery', label: 'Delivery' },
 ]
 
@@ -168,8 +168,8 @@ const serviceTypeFilterOptions = computed(() => [
   { value: 'maintenance', label: 'Service Warranty' },
   { value: 'corrective', label: 'Corrective' },
   { value: 'preventive', label: 'Preventive' },
+  { value: 'troubleshooting', label: 'Troubleshooting' },
   { value: 'installation', label: 'Installation' },
-  { value: 'relocation', label: 'Relocation' },
   { value: 'delivery', label: 'Delivery' },
 ])
 
