@@ -9,7 +9,11 @@ import { usePermission } from "@/composables/usePermission";
 import { useToast } from "@/composables/useToast";
 import { api, apiRequest } from "@/services/api";
 import { isCopierReport } from "@/utils/copierReport";
-import { formatServiceTypeLabel, getServiceTypeBadgeClass } from "@/utils/serviceType";
+import {
+  formatServiceTypeLabel,
+  getServiceTypeBadgeClass,
+  type ServiceTypeTriggerValue,
+} from "@/utils/serviceType";
 import type { TableColumn } from "@/types";
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -1083,9 +1087,7 @@ async function confirmDelete(row: any) {
 
 const isUpdatingServiceType = ref(false);
 
-async function handleTriggerServiceType(
-  nextType: "preventif" | "korektif" | "troubleshooting",
-) {
+async function handleTriggerServiceType(nextType: ServiceTypeTriggerValue) {
   if (!selectedRequest.value || isUpdatingServiceType.value) return;
   const reqId = selectedRequest.value.id;
   const prevType = selectedRequest.value.service_type;

@@ -42,6 +42,7 @@ const {
   units,
   products,
   sparepartRequests,
+  sales,
   findContractItem,
   findCustomer,
   findTechnician,
@@ -127,8 +128,8 @@ const printTypeOptions = [
   },
 ]
 
-// Tab: service reports | delivery history | sparepart requests
-const activeTab = ref<'service' | 'delivery' | 'sparepart'>('service')
+// Tab: service reports | delivery history | sparepart requests | first installation
+const activeTab = ref<'service' | 'delivery' | 'sparepart' | 'first_installation'>('service')
 
 // Filter customer berlaku untuk semua tab (service, delivery, sparepart).
 const customerFilter = ref('')
@@ -760,6 +761,40 @@ const deliveryHistories = computed(() =>
   ),
 )
 
+// Penjualan hasil survey yang cocok -> instalasi pertama (tanpa DO).
+const firstInstallationColumns: TableColumn[] = [
+  { key: 'sale_no', label: 'No. Penjualan', width: '140px' },
+  { key: 'customer_id', label: 'Customer', width: '220px' },
+  { key: 'sale_date', label: 'Tanggal', width: '120px' },
+  { key: 'items', label: 'Unit / Produk', width: '260px' },
+  { key: 'warranty', label: 'Garansi', width: '110px' },
+  { key: 'status', label: 'Status', width: '110px' },
+]
+
+const firstInstallationSales = computed(() =>
+  (sales.value as any[]).filter(
+    (s: any) =>
+      (s.sale_items || []).some((it: any) => it.is_first_installation) &&
+      matchesCustomer(s.customer_id),
+  ),
+)
+
+function firstInstallationItems(sale: any): any[] {
+  return (sale?.sale_items || []).filter((it: any) => it.is_first_installation)
+}
+
+function firstInstallationItemLabel(item: any): string {
+  if (item?.unit_id) {
+    const u = findUnit(item.unit_id)
+    return u ? formatUnitDisplayName(u) : item.model || 'Unit'
+  }
+  if (item?.product_id) {
+    const p = findProduct(item.product_id)
+    return p ? formatProductDisplayName(p) : 'Produk / Consumable'
+  }
+  return item?.model || item?.description || 'Item'
+}
+
 function doTypeLabel(type: string | undefined): string {
   switch (String(type || '').toLowerCase()) {
     case 'inbound': return 'Sparepart'
@@ -1025,7 +1060,7 @@ const selectedTransactionCustomerType = computed(() => {
 
 const isUpdatingDetailServiceType = ref(false)
 
-async function handleDetailTriggerServiceType(nextType: 'preventif' | 'korektif' | 'troubleshooting') {
+async function handleDetailTriggerServiceType(nextType: 'preventif' | 'korektif' | 'troubleshooting' | 'installation') {
   if (!srDetailItem.value?.id || isUpdatingDetailServiceType.value) return
   const prev = srDetailItem.value.service_type
   srDetailItem.value.service_type = nextType
@@ -1350,6 +1385,9 @@ function printTable() {
       <button class="btn btn-sm" :class="activeTab === 'sparepart' ? 'btn-primary' : 'btn-outline'" @click="activeTab = 'sparepart'">
         Sparepart Requests ({{ filteredSparepartRequests.length }})
       </button>
+      <button class="btn btn-sm" :class="activeTab === 'first_installation' ? 'btn-primary' : 'btn-outline'" @click="activeTab = 'first_installation'">
+        First Installation ({{ firstInstallationSales.length }})
+      </button>
     </div>
     <DataTable v-if="activeTab === 'service'" :columns="columns" :data="serviceOnlyReports" search-placeholder="Search service reports..." :initial-search="initialSearchQuery" @edit="openEdit" @delete="openDelete">
       <template #cell-report_no="{ value, row }">
@@ -1526,6 +1564,31 @@ function printTable() {
             </svg>
           </button>
         </div>
+      </template>
+    </DataTable>
+
+    <DataTable v-if="activeTab === 'first_installation'" :columns="firstInstallationColumns" :data="firstInstallationSales" search-placeholder="Search first installation...">
+      <template #cell-sale_no="{ value }">
+        <span class="do-link">{{ value }}</span>
+      </template>
+      <template #cell-customer_id="{ value }">{{ customerName(value as any) }}</template>
+      <template #cell-sale_date="{ value, row }">
+        {{ (value || row?.date) ? new Date(value || row.date).toLocaleDateString('en-GB') : '-' }}
+      </template>
+      <template #cell-items="{ row }">
+        <div style="display: flex; flex-direction: column; gap: 2px;">
+          <span v-for="(it, idx) in firstInstallationItems(row)" :key="idx">
+            {{ firstInstallationItemLabel(it) }}
+            <span class="badge badge-success" style="margin-left: 4px; font-size: 9.5px;">First Installation</span>
+          </span>
+        </div>
+      </template>
+      <template #cell-warranty="{ row }">
+        <span v-if="row.has_warranty || (row.warranties || []).length > 0" class="badge badge-success">Aktif</span>
+        <span v-else class="badge badge-neutral">-</span>
+      </template>
+      <template #cell-status="{ value }">
+        <span class="badge badge-info">{{ value || '-' }}</span>
       </template>
     </DataTable>
     <!-- SR Detail Modal -->

@@ -58,16 +58,19 @@ export const allMenuGroups: MenuGroup[] = [
         label: "sidebar.sales",
         icon: "shopping-cart",
         route: "/customer-service/sales",
+        superadminOnly: true,
       },
       {
         label: "sidebar.sales_invoices",
         icon: "receipt",
         route: "/customer-service/sales-invoices",
+        superadminOnly: true,
       },
       {
         label: "sidebar.warranties",
         icon: "shield-check",
         route: "/master/warranties",
+        superadminOnly: true,
       },
     ],
   },
@@ -180,6 +183,7 @@ export const allMenuGroups: MenuGroup[] = [
         label: "sidebar.payments",
         icon: "credit-card",
         route: "/customer-service/payments",
+        superadminOnly: true,
       },
       {
         label: "sidebar.stock_control",
@@ -233,7 +237,12 @@ export const allMenuGroups: MenuGroup[] = [
         route: "/master/permissions",
       },
       { label: "sidebar.modules", icon: "grid", route: "/master/modules" },
-      { label: "System Settings", icon: "settings", route: "/master/system-settings", superadminOnly: true } as any,
+      {
+        label: "System Settings",
+        icon: "settings",
+        route: "/master/system-settings",
+        superadminOnly: true,
+      },
     ],
   },
   {

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { formatServiceTypeLabel, getServiceTypeBadgeClass } from '@/utils/serviceType'
+import {
+  formatServiceTypeLabel,
+  getServiceTypeBadgeClass,
+  type ServiceTypeTriggerValue,
+} from '@/utils/serviceType'
 
 const props = withDefaults(
   defineProps<{
@@ -20,7 +24,7 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  (e: 'select', nextType: 'preventif' | 'korektif' | 'troubleshooting'): void
+  (e: 'select', nextType: ServiceTypeTriggerValue): void
 }>()
 
 const currentType = computed(() => {
@@ -28,7 +32,7 @@ const currentType = computed(() => {
   return val || 'preventif'
 })
 
-function handleClick(target: 'korektif' | 'troubleshooting') {
+function handleClick(target: Exclude<ServiceTypeTriggerValue, 'preventif'>) {
   if (props.loading || props.disabled) return
   const next = currentType.value === target ? 'preventif' : target
   emit('select', next)
@@ -64,12 +68,22 @@ function handleClick(target: 'korektif' | 'troubleshooting') {
       >
         {{ currentType === 'troubleshooting' ? '✓ Troubleshooting (Aktif)' : 'Troubleshooting' }}
       </button>
+      <button
+        v-if="!isExternal"
+        type="button"
+        class="btn btn-sm"
+        :class="currentType === 'installation' ? 'btn-primary' : 'btn-outline'"
+        :disabled="loading"
+        @click="handleClick('installation')"
+      >
+        {{ currentType === 'installation' ? '✓ Installation (Aktif)' : 'Installation' }}
+      </button>
     </div>
 
     <p v-if="!compact && !disabled" class="svc-type-trigger__hint">
       Default: <strong>Preventif</strong>.
       <template v-if="!isExternal">
-        Klik <strong>Korektif</strong> atau <strong>Troubleshooting</strong> jika diperlukan (klik ulang untuk kembali ke Preventif).
+        Klik <strong>Korektif</strong>, <strong>Troubleshooting</strong>, atau <strong>Installation</strong> jika diperlukan (klik ulang untuk kembali ke Preventif).
       </template>
       <template v-else>
         Untuk service external hanya tersedia tombol <strong>Troubleshooting</strong> (klik ulang untuk kembali ke Preventif).

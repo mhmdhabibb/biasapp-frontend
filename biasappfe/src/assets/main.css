@@ -65,6 +65,22 @@
   color: var(--color-text);
 }
 
+/* Tombol yang tidak bisa diklik harus terlihat jelas berbeda dari yang aktif */
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.5;
+  filter: grayscale(0.5);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.btn:disabled:hover {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+  transform: none;
+  box-shadow: none;
+}
+
 .btn-sm {
   padding: 6px 14px;
   font-size: var(--font-size-xs);

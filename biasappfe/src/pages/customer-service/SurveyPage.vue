@@ -370,55 +370,18 @@ async function handleDelete() {
 
 async function handleNextSurvey(item: any) {
   try {
-    isLoading.value = true;
-    const surveyNo = String(item.survey_no || item.id || "");
-    const existing = ((deliveryOrders.value as any[]) || []).find((d: any) => {
-      const note = String(d?.notes || "");
-      return String(d?.do_type || "").toLowerCase() === "service" && !!surveyNo && note.includes(`Survey ${surveyNo}`);
-    });
-    if (existing) {
-      if (item.status !== "matched") {
-        await resources.surveys.update(String(item.id), { status: "matched", result: "matched" });
-      }
-      toast.info(`Standalone untuk survey ini sudah ada: ${existing.do_number || existing.id}`);
+    const matched = isSurveyMatched(item);
+    if (!matched) {
+      await resources.surveys.update(String(item.id), { status: "matched", result: "matched" });
+      item.status = "matched";
+      item.result = "matched";
       window.dispatchEvent(new CustomEvent("bias:data-mutated"));
-      await fetchData(true);
-      return;
+      void fetchData(true);
     }
-
-    const cust = (customers.value as any[]).find((c: any) => String(c.id) === String(item.customer_id));
-    const unit = (units.value as any[]).find((u: any) => String(u.id) === String(item.unit_id));
-    const doPayload: any = {
-      do_type: "service",
-      status: "pending",
-      customer_id: item.customer_id || undefined,
-      customer_category: "Stand Alone",
-      delivery_date: new Date().toISOString(),
-      delivery_address: item.survey_address || cust?.address || "",
-      recipient_name: cust?.pic_name || cust?.company_name || cust?.name || "",
-      recipient_phone: cust?.phone || "",
-      notes: `Dibuat dari Survey ${surveyNo}${item.recommended_model ? ` - Rekomendasi: ${item.recommended_model}` : ""}`,
-      project_name: item.recommended_model || unit?.model || unit?.name || "Standalone Service dari Survey",
-    };
-    if (item.unit_id || item.recommended_model) {
-      doPayload.delivery_order_items = [{
-        unit_id: item.unit_id || undefined,
-        qty: 1,
-        model: unit?.model || unit?.name || item.recommended_model || "",
-        serial_no: unit?.serial_no || "",
-        description: item.recommended_model ? `Rekomendasi survey: ${item.recommended_model}` : "",
-        is_first_installation: true,
-      }];
-    }
-    const created: any = await resources.deliveryOrders.create(doPayload);
-    await resources.surveys.update(String(item.id), { status: "matched", result: "matched" });
-    window.dispatchEvent(new CustomEvent("bias:data-mutated"));
-    toast.success(`Survey disetujui. Standalone Service ${created?.do_number || ""} dibuat.`);
-    await fetchData(true);
+    // Survey cocok -> lanjut ke alur penjualan (tanpa DO) dengan label instalasi pertama.
+    createSaleFromSurvey(item);
   } catch (e: any) {
-    toast.error("Gagal membuat Standalone Service dari survey: " + (e?.message || "Error"));
-  } finally {
-    isLoading.value = false;
+    toast.error("Gagal melanjutkan survey ke penjualan: " + (e?.message || "Error"));
   }
 }
 
@@ -487,12 +450,18 @@ async function handleDownloadSurveyAttachment(att: any) {
 
 function createSaleFromSurvey(item: any) {
   showDetailModal.value = false;
+  const surveyNo = String(item.survey_no || item.id || "");
   const q = new URLSearchParams();
   if (item.customer_id) q.set("customer_id", String(item.customer_id));
   if (item.unit_id) q.set("unit_id", String(item.unit_id));
   if (item.price != null && Number(item.price) > 0) q.set("price", String(item.price));
   if (item.survey_address) q.set("installation_address", String(item.survey_address));
   if (item.recommended_model) q.set("recommended_model", String(item.recommended_model));
+  if (surveyNo) q.set("survey_no", surveyNo);
+  // Penjualan hasil survey cocok adalah instalasi pertama dan tidak membuat DO.
+  q.set("first_installation", "1");
+  q.set("skip_do", "1");
+  toast.info("Survey cocok. Silakan lengkapi form penjualan (instalasi pertama, tanpa DO).");
   router.push(`/customer-service/sales?${q.toString()}`);
 }
 
@@ -627,12 +596,12 @@ onUnmounted(() => {
             v-if="isSurveyMatched(row)"
             class="action-btn btn-icon-only"
             type="button"
-            aria-label="Buat Standalone"
-            title="Buat Standalone Service"
+            aria-label="Buat Penjualan"
+            title="Lanjut ke Penjualan (Instalasi Pertama, tanpa DO)"
             @click="handleNextSurvey(row)"
             style="color: var(--color-primary); border-color: transparent;"
           >
-            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Buat Standalone</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Buat Penjualan</title><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
           </button>
 
         <button class="action-btn" title="Edit" @click="openEdit(row)">
@@ -807,8 +776,8 @@ onUnmounted(() => {
       </div>
       <template #footer>
         <button class="btn btn-outline" @click="showDetailModal = false">Tutup</button>
-        <button v-if="selectedDetailItem && selectedDetailItem.status === 'matched'" class="btn btn-primary" @click="handleNextSurvey(selectedDetailItem)">
-          Buat Standalone dari Survey Ini
+        <button v-if="selectedDetailItem && isSurveyMatched(selectedDetailItem)" class="btn btn-primary" @click="handleNextSurvey(selectedDetailItem)">
+          Lanjut ke Penjualan (Instalasi Pertama)
         </button>
       </template>
     </FormModal>

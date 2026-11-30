@@ -2,7 +2,15 @@ export const SERVICE_REQUEST_TYPE_OPTIONS = [
   { value: "preventif", label: "Preventif" },
   { value: "korektif", label: "Korektif" },
   { value: "troubleshooting", label: "Troubleshooting" },
+  { value: "installation", label: "Installation" },
 ] as const;
+
+/** Nilai yang bisa dipilih lewat komponen ServiceTypeTrigger. */
+export type ServiceTypeTriggerValue =
+  | "preventif"
+  | "korektif"
+  | "troubleshooting"
+  | "installation";
 
 export const SERVICE_TYPE_LABELS: Record<string, string> = {
   preventif: "Preventif",

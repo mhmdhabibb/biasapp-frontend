@@ -39,7 +39,7 @@ const emit = defineEmits<{
   (e: "edit", item: any): void;
 }>();
 
-const activeTab = ref<"tracking" | "info">("tracking");
+const activeTab = ref<"tracking" | "service" | "info">("tracking");
 const isLoading = ref(false);
 const errorMsg = ref("");
 const tracking = ref<CustomerTrackingResponse | null>(null);
@@ -48,6 +48,8 @@ const relationFilter = ref<
   "all" | "rental_contract" | "sale" | "delivery" | "service" | "other"
 >("all");
 const searchText = ref("");
+const selectedServiceCustomerId = ref("");
+const serviceSearchText = ref("");
 
 async function fetchTracking() {
   if (!props.item?.id) return;
@@ -94,6 +96,8 @@ watch(
       selectedCustomerId.value = "";
       relationFilter.value = "all";
       searchText.value = "";
+      selectedServiceCustomerId.value = "";
+      serviceSearchText.value = "";
       tracking.value = null;
       void fetchTracking();
     }
@@ -192,6 +196,110 @@ const activeCustomerNames = computed(() => {
   const list = tracking.value?.customers || [];
   return list.filter((c) => c.is_currently_active).map((c) => c.company_name);
 });
+
+interface ServiceCustomerStat {
+  customer_id: string;
+  company_name: string;
+  category: string;
+  count: number;
+  qty: number;
+  last_date: string | null;
+  last_ref: string;
+  last_unit: string;
+  last_technician: string;
+}
+
+function toDateTime(value?: string | null): number {
+  if (!value) return 0;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+// Aktivitas service: pada produk memakai sparepart yang terpakai,
+// pada unit memakai service report / request yang menyangkut unit tersebut.
+const serviceRelationTypes = computed<string[]>(() =>
+  props.targetKind === "product"
+    ? ["service_sparepart"]
+    : ["service_report", "service_request", "service_sparepart"],
+);
+const serviceActivities = computed<TrackedActivityItem[]>(() =>
+  (tracking.value?.activities || []).filter((a) =>
+    serviceRelationTypes.value.includes(a.relation_type),
+  ),
+);
+
+const serviceCustomerStats = computed<ServiceCustomerStat[]>(() => {
+  const stats = new Map<string, ServiceCustomerStat>();
+  for (const act of serviceActivities.value) {
+    const cid = String(act.customer_id || "");
+    if (!cid) continue;
+    let stat = stats.get(cid);
+    if (!stat) {
+      stat = {
+        customer_id: cid,
+        company_name: act.company_name || "-",
+        category: act.customer_category || "",
+        count: 0,
+        qty: 0,
+        last_date: null,
+        last_ref: "",
+        last_unit: "",
+        last_technician: "",
+      };
+      stats.set(cid, stat);
+    }
+    stat.count += 1;
+    stat.qty += Number(act.qty) || 0;
+    if (toDateTime(act.date) >= toDateTime(stat.last_date)) {
+      stat.last_date = act.date || null;
+      stat.last_ref = act.ref_no || "";
+      stat.last_unit = act.related_unit || "";
+      stat.last_technician = act.technician || "";
+    }
+  }
+  return Array.from(stats.values()).sort(
+    (a, b) => b.count - a.count || b.qty - a.qty,
+  );
+});
+
+const serviceTotals = computed(() => ({
+  customers: serviceCustomerStats.value.length,
+  activities: serviceActivities.value.length,
+  qty: serviceActivities.value.reduce(
+    (sum, a) => sum + (Number(a.qty) || 0),
+    0,
+  ),
+}));
+
+const filteredServiceActivities = computed<TrackedActivityItem[]>(() => {
+  const q = serviceSearchText.value.trim().toLowerCase();
+  return serviceActivities.value.filter((a) => {
+    if (
+      selectedServiceCustomerId.value &&
+      a.customer_id !== selectedServiceCustomerId.value
+    ) {
+      return false;
+    }
+    if (!q) return true;
+    return [
+      a.company_name,
+      a.ref_no,
+      a.related_unit,
+      a.technician,
+      a.location,
+      a.notes,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase()
+      .includes(q);
+  });
+});
+
+function toggleServiceCustomerFilter(cid: string) {
+  selectedServiceCustomerId.value =
+    selectedServiceCustomerId.value === cid ? "" : cid;
+}
 
 function formatRupiah(val: number | null | undefined): string {
   if (val === null || val === undefined) return "-";
@@ -453,7 +561,7 @@ const isComputerItem = computed(() => {
             {{ formatRupiah(item.price) }}
           </div>
           <button
-            v-if="activeTab === 'tracking'"
+            v-if="activeTab === 'tracking' || activeTab === 'service'"
             type="button"
             class="btn btn-sm btn-outline"
             :disabled="isLoading"
@@ -474,6 +582,14 @@ const isComputerItem = computed(() => {
           @click="activeTab = 'tracking'"
         >
           Tracking Customer ({{ tracking?.total_customers ?? 0 }})
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="activeTab === 'service' ? 'btn-primary' : 'btn-outline'"
+          @click="activeTab = 'service'"
+        >
+          Tracking Service ({{ serviceTotals.customers }})
         </button>
         <button
           type="button"
@@ -816,7 +932,204 @@ const isComputerItem = computed(() => {
         </template>
       </div>
 
-      <!-- TAB 2: INFO & SPESIFIKASI -->
+      <!-- TAB 2: TRACKING SERVICE -->
+      <div v-else-if="activeTab === 'service'" class="service-tab-content">
+        <div v-if="isLoading" class="state-box">
+          <div class="state-title">Menghitung riwayat service...</div>
+          <div class="state-sub">
+            Mengambil riwayat service yang menyangkut item ini.
+          </div>
+        </div>
+
+        <div v-else-if="errorMsg" class="state-box state-box--error">
+          <div class="state-title">{{ errorMsg }}</div>
+          <button
+            type="button"
+            class="btn btn-sm btn-outline"
+            style="margin-top: 8px"
+            @click="fetchTracking"
+          >
+            Coba Lagi
+          </button>
+        </div>
+
+        <div v-else-if="serviceTotals.activities === 0" class="state-box">
+          <div class="state-title">
+            Belum ada customer yang melakukan service dengan item ini
+          </div>
+          <div class="state-sub">
+            Data akan muncul dari service report, service request, atau sparepart yang terpakai.
+          </div>
+        </div>
+
+        <template v-else>
+          <div class="summary-grid">
+            <div class="stat-card">
+              <div class="stat-label">Customer Pernah Service</div>
+              <div class="stat-value stat-value--blue">
+                {{ serviceTotals.customers }} Customer
+              </div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Total Aktivitas Service</div>
+              <div class="stat-value">{{ serviceTotals.activities }} Servis</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Total Qty Terpakai</div>
+              <div class="stat-value stat-value--green">
+                {{ serviceTotals.qty.toLocaleString("id-ID") }} {{ item.uom?.name || "pcs" }}
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-header">
+              <span class="section-title">
+                Customer Melakukan Service ({{ serviceCustomerStats.length }})
+              </span>
+              <span class="section-hint">
+                Klik customer untuk memfilter riwayat service di bawah
+              </span>
+            </div>
+            <div class="timeline-table-wrap">
+              <table class="tracking-table">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th style="width: 120px">Kategori</th>
+                    <th style="width: 130px">Jumlah Service</th>
+                    <th style="width: 100px">Total Qty</th>
+                    <th style="width: 150px">Service Terakhir</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="stat in serviceCustomerStats"
+                    :key="stat.customer_id"
+                    class="service-customer-row"
+                    :class="{
+                      'service-customer-row--selected':
+                        selectedServiceCustomerId === stat.customer_id,
+                    }"
+                    @click="toggleServiceCustomerFilter(stat.customer_id)"
+                  >
+                    <td>
+                      <div class="cell-customer-name">{{ stat.company_name }}</div>
+                    </td>
+                    <td class="sub-muted">{{ stat.category || "-" }}</td>
+                    <td>
+                      <span class="qty-pill">{{ stat.count }}x</span>
+                    </td>
+                    <td>{{ stat.qty }}</td>
+                    <td>
+                      <div>{{ formatDateDDMMYYYY(stat.last_date) }}</div>
+                      <div v-if="stat.last_ref" class="sub-muted">
+                        {{ stat.last_ref }}
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="timeline-toolbar">
+              <div class="timeline-title-row">
+                <span class="section-title">Riwayat Aktivitas Service</span>
+                <span v-if="selectedServiceCustomerId" class="active-filter-chip">
+                  Filter:
+                  {{ serviceCustomerStats.find((s) => s.customer_id === selectedServiceCustomerId)?.company_name }}
+                  <button
+                    type="button"
+                    class="chip-clear"
+                    title="Tampilkan semua customer"
+                    @click="selectedServiceCustomerId = ''"
+                  >
+                    &times;
+                  </button>
+                </span>
+              </div>
+              <input
+                v-model="serviceSearchText"
+                type="search"
+                class="form-input timeline-search"
+                placeholder="Cari no. ref, customer, teknisi, unit..."
+              />
+            </div>
+
+            <div class="timeline-table-wrap">
+              <table class="tracking-table">
+                <thead>
+                  <tr>
+                    <th style="width: 105px">Tanggal</th>
+                    <th style="width: 170px">Customer</th>
+                    <th style="width: 160px">No. Request</th>
+                    <th style="width: 70px">Qty</th>
+                    <th>Unit / Teknisi</th>
+                    <th style="width: 110px">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="filteredServiceActivities.length === 0">
+                    <td colspan="6" class="empty-row">
+                      Tidak ada aktivitas service yang cocok dengan filter.
+                    </td>
+                  </tr>
+                  <tr v-for="act in filteredServiceActivities" :key="act.id">
+                    <td class="td-date">{{ formatDateDDMMYYYY(act.date) }}</td>
+                    <td>
+                      <div class="cell-customer-name">{{ act.company_name }}</div>
+                      <div v-if="act.related_unit" class="sub-muted">
+                        {{ act.related_unit }}
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        class="rel-tag"
+                        :style="{
+                          backgroundColor: relationPillStyle(act.relation_type).bg,
+                          color: relationPillStyle(act.relation_type).color,
+                          borderColor: relationPillStyle(act.relation_type).border,
+                        }"
+                      >
+                        {{ act.relation_label }}
+                      </span>
+                      <div class="ref-no">{{ act.ref_no || "-" }}</div>
+                    </td>
+                    <td>{{ act.qty }}</td>
+                    <td class="td-detail">
+                      <div v-if="act.technician" class="detail-line">
+                        <strong>Teknisi:</strong> {{ act.technician }}
+                      </div>
+                      <div v-if="act.location" class="detail-line">
+                        <strong>Ref:</strong> {{ act.location }}
+                      </div>
+                      <div v-if="act.notes" class="detail-notes">{{ act.notes }}</div>
+                      <span
+                        v-if="!act.technician && !act.location && !act.notes"
+                        class="sub-muted"
+                      >
+                        -
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        class="status-pill"
+                        :class="activityStatusClass(act.status)"
+                      >
+                        {{ formatStatusLabel(act.status) }}
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <!-- TAB 3: INFO & SPESIFIKASI -->
       <div v-else class="info-tab-content">
         <div class="info-grid">
           <div style="grid-column: span 2">
@@ -1306,6 +1619,15 @@ const isComputerItem = computed(() => {
 }
 .tracking-table tbody tr:last-child td {
   border-bottom: none;
+}
+.service-customer-row {
+  cursor: pointer;
+}
+.service-customer-row:hover {
+  background: var(--color-background-soft, #f8fafc);
+}
+.service-customer-row--selected {
+  background: #eff6ff;
 }
 .td-date {
   white-space: nowrap;

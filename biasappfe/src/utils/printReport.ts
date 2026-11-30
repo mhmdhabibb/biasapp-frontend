@@ -710,7 +710,12 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
       <div class="title-bar" style="font-size: 20px;">SERVICE HISTORY</div>
       <table class="meta-table">
         <tr>
-          <td>SERVICE NO : ${serviceNo}</td>
+          <td>SERVICE NO : ${serviceNo}${
+            String(item.service_type || "").toLowerCase() === "installation" ||
+            String(item.remarks || "").toLowerCase().includes("first installation")
+              ? ' <span style="display:inline-block;border:1px solid #15803d;color:#15803d;border-radius:3px;padding:1px 5px;font-size:9px;font-weight:700;margin-left:4px;">FIRST INSTALLATION</span>'
+              : ""
+          }</td>
           <td class="right-col"></td>
         </tr>
       </table>

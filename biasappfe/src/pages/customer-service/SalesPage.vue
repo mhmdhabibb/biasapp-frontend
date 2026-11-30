@@ -1044,6 +1044,7 @@ const form = reactive({
   sale_date: "",
   po_no: "",
   installation_address: "",
+  skip_delivery_order: false,
   total_amount: 0,
   discount: 0,
   status: "approved",
@@ -1201,6 +1202,7 @@ function openAdd() {
     sale_date: todayStr,
     po_no: "",
     installation_address: "",
+    skip_delivery_order: false,
     total_amount: 0,
     discount: 0,
     status: "approved",
@@ -1289,8 +1291,18 @@ function applySurveyPrefill() {
   const qModel = route.query.recommended_model
     ? String(route.query.recommended_model).trim()
     : "";
+  const qSurveyNo = route.query.survey_no
+    ? String(route.query.survey_no).trim()
+    : "";
+  const firstInstallationFlag = String(
+    route.query.first_installation ?? "",
+  ).toLowerCase();
+  const isFirstInstallation =
+    firstInstallationFlag === "1" || firstInstallationFlag === "true";
+  const skipDO =
+    isFirstInstallation || String(route.query.skip_do ?? "") === "1";
   if (!qCust) return;
-  const currentKey = `${qCust}_${qUnit}_${qModel}`;
+  const currentKey = `${qCust}_${qUnit}_${qModel}_${isFirstInstallation}_${qSurveyNo}`;
   if (lastPrefillKey === currentKey) return;
   if (!customers.value || (customers.value as any[]).length === 0) return;
   if ((qUnit || qModel) && (!units.value || (units.value as any[]).length === 0)) {
@@ -1299,6 +1311,8 @@ function applySurveyPrefill() {
   lastPrefillKey = currentKey;
   openAdd();
   form.customer_id = qCust;
+  // Instalasi pertama hasil survey: tetap bisa set warranty, tapi tanpa DO otomatis.
+  form.skip_delivery_order = skipDO;
   if (route.query.installation_address) {
     form.installation_address = String(route.query.installation_address);
   }
@@ -1381,6 +1395,7 @@ function applySurveyPrefill() {
         unit_price: resolvedUnitPrice,
         subtotal: resolvedUnitPrice,
         is_computer: false,
+        is_first_installation: isFirstInstallation,
         specs: {
           cpu: "",
           ram: "",
@@ -1390,12 +1405,15 @@ function applySurveyPrefill() {
           vga: "",
           office: "",
         },
-        description: "",
+        description: isFirstInstallation
+          ? `First Installation${qSurveyNo ? ` dari Survey ${qSurveyNo}` : ""}${qModel ? ` - Rekomendasi: ${qModel}` : ""}`
+          : "",
       },
     ];
   } else if (qPrice > 0 && saleItems.value[0]) {
     saleItems.value[0].unit_price = qPrice;
     saleItems.value[0].subtotal = qPrice;
+    saleItems.value[0].is_first_installation = isFirstInstallation;
   }
 }
 
@@ -1411,6 +1429,8 @@ watch(
     () => route.query.customer_id,
     () => route.query.unit_id,
     () => route.query.recommended_model,
+    () => route.query.first_installation,
+    () => route.query.survey_no,
     customers,
     units,
   ],
@@ -1686,6 +1706,7 @@ async function handleSubmit() {
       price: item.unit_price || 0,
       specs: JSON.stringify(item.specs),
       description: item.description || "",
+      is_first_installation: !!item.is_first_installation,
     })),
   };
 

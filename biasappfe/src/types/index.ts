@@ -500,6 +500,7 @@ export interface Sale {
   sale_date: string;
   po_no?: string;
   installation_address?: string;
+  skip_delivery_order?: boolean;
   total_amount: number;
   status: string;
   subtotal?: number;
@@ -517,6 +518,7 @@ export interface SaleItem {
   id: string | number;
   sale_id: string | number | null;
   product_id: string | number | null;
+  is_first_installation?: boolean;
   qty: number;
   unit_price: number;
   total_price: number;
@@ -690,6 +692,8 @@ export interface MenuItem {
   roles?: string[];
   /** Explicit module key (e.g. "maintenance") that hides this menu when the module is inactive. */
   module?: string;
+  /** Show this item in the menu only for superadmin users. */
+  superadminOnly?: boolean;
   /** Hide this item from the menu for superadmin users only. */
   hiddenForSuperadmin?: boolean;
 }

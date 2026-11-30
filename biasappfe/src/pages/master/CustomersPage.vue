@@ -33,18 +33,6 @@ const data = ref<Customer[]>(
 )
 const isLoading = ref(data.value.length === 0)
 
-const filterCategory = ref('')
-const filterCategoryOptions = [
-  { value: '', label: 'Semua Tipe' },
-  { value: 'Corporate', label: 'Corporate' },
-  { value: 'Government', label: 'Government' },
-]
-
-const filteredData = computed(() => {
-  if (!filterCategory.value) return data.value
-  return data.value.filter(c => c.category === filterCategory.value)
-})
-
 const { currentUser } = useAuth()
 const { can } = usePermission()
 const isTechnician = computed(() => currentUser.value?.role === 'technician')
@@ -72,7 +60,6 @@ onMounted(async () => {
 
 const columns: TableColumn[] = [
   { key: 'company_name', label: 'Customer', wrap: true },
-  { key: 'category', label: 'Type', width: '120px' },
   { key: 'pic_name', label: 'PIC Name', width: '160px' },
   { key: 'phone', label: 'Phone', width: '150px' },
 ]
@@ -102,10 +89,6 @@ const countryCodes = [
   { name: 'Netherlands', code: '+31' },
 ]
 const form = reactive({ category: 'Corporate' as string, company_name: '', pic_name: '', pic_gender: 'L', pic_position: '', nip: '', phone: '', fax: '', email: '', address: '', signature: '' })
-const categoryOptions = [
-  { value: 'Corporate', label: 'Corporate' },
-  { value: 'Government', label: 'Government' },
-]
 const countryCodeOptions = countryCodes.map(c => ({ value: c.code, label: `${c.name} (${c.code})` }))
 
 function openAdd() {
@@ -404,13 +387,14 @@ const customerItems = computed<CustomerItemEntry[]>(() => {
           targetId: `unit_${uId}`,
           date: sale.sale_date || sale.created_at || '',
           category: 'purchased',
-          categoryLabel: 'Dibeli',
+          categoryLabel: si.is_first_installation ? 'First Installation' : 'Dibeli',
           refNo: sale.sale_no || `SLS-${sale.id}`,
           itemKind: 'unit',
           itemKindLabel: 'Unit / Mesin',
           name,
           qty: si.qty || 1,
           status: (sale.status || '-').toUpperCase(),
+          isFirstInstallation: !!si.is_first_installation,
         })
       } else if (si.product_id || si.product || si.item_name || si.model) {
         const p = si.product || (si.product_id ? masterStore.findProduct(si.product_id) : null)
@@ -423,13 +407,14 @@ const customerItems = computed<CustomerItemEntry[]>(() => {
           targetId: pId ? `prod_${pId}` : `prod_ext_${si.item_name || si.model}`,
           date: sale.sale_date || sale.created_at || '',
           category: 'purchased',
-          categoryLabel: 'Dibeli',
+          categoryLabel: si.is_first_installation ? 'First Installation' : 'Dibeli',
           refNo: sale.sale_no || `SLS-${sale.id}`,
           itemKind: 'product',
           itemKindLabel: 'Produk / Consumable',
           name,
           qty: si.qty || 1,
           status: (sale.status || '-').toUpperCase(),
+          isFirstInstallation: !!si.is_first_installation,
         })
       }
     }
@@ -767,10 +752,7 @@ function goToForm(item: any) {
   <PageSkeleton v-if="isLoading" :columns="6" :rows="8" :show-filter="true" />
   <div v-else>
     <PageHeader title="Customers" :button-label="isTechnician ? undefined : 'Add Customer'" permission="customer:create" @add="openAdd" />
-    <div style="display: flex; justify-content: flex-end; margin-bottom: 16px;">
-      <CustomSelect v-model="filterCategory" :options="filterCategoryOptions" placeholder="Filter Type" style="min-width: 160px; max-width: 250px;" />
-    </div>
-    <DataTable :columns="columns" :data="filteredData" search-placeholder="Search customers..."
+    <DataTable :columns="columns" :data="data" search-placeholder="Search customers..."
                permission="customer"
                @edit="openEdit" @delete="openDelete" :show-hard-delete="hardDelete.isSuperadmin" @hard-delete="hardDelete.open">
       <template #toolbar>
@@ -831,10 +813,6 @@ function goToForm(item: any) {
       <div class="form-group">
         <label for="cust-company" class="form-label">Customer Name</label>
         <input id="cust-company" v-model="form.company_name" type="text" class="form-input" placeholder="PT Example">
-      </div>
-      <div class="form-group">
-        <label for="cust-category" class="form-label">Customer Type</label>
-        <CustomSelect id="cust-category" v-model="form.category" :options="categoryOptions" placeholder="Select customer type" />
       </div>
       <div class="form-group">
         <label for="cust-name" class="form-label">PIC Name</label>

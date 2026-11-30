@@ -241,7 +241,9 @@ export async function buildClientFallbackTracking(
       pushActivity(s.customer_id, s.customer, {
         id: `sale:${si.id || `${s.id}_${idx}`}`,
         relation_type: "sale",
-        relation_label: "Penjualan / Dibeli",
+        relation_label: si.is_first_installation
+          ? "First Installation"
+          : "Penjualan / Dibeli",
         ref_no: s.sale_no || "",
         record_id: String(s.id),
         date: s.date || s.sale_date || s.created_at || null,

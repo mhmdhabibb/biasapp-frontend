@@ -13,6 +13,7 @@ import { api, apiRequest } from "@/services/api";
 import { activityLogService } from "@/services/activity_log.service";
 import { invalidateCache } from "@/utils/requestCache";
 import { isCopierReport } from "@/utils/copierReport";
+import type { ServiceTypeTriggerValue } from "@/utils/serviceType";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
@@ -31,9 +32,7 @@ const techToDelete = ref<any | null>(null);
 const isDeleting = ref(false);
 const isUpdatingJobServiceType = ref(false);
 
-async function handleJobTriggerServiceType(
-  nextType: "preventif" | "korektif" | "troubleshooting",
-) {
+async function handleJobTriggerServiceType(nextType: ServiceTypeTriggerValue) {
   if (!selectedJob.value || isUpdatingJobServiceType.value) return;
   const srId = selectedJob.value.service_request_id || selectedJob.value.service_request?.id;
   const srepId = selectedJob.value.service_report_id || selectedJob.value.service_report?.id;

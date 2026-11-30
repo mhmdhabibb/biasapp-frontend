@@ -10,6 +10,7 @@ import { resources } from '@/services/resource.service'
 import { useAuth } from '@/composables/useAuth'
 import { normalizeRole } from '@/router/role-access'
 import { resolveTransactionCustomerType } from '@/utils/customerType'
+import { formatServiceTypeLabel, type ServiceTypeTriggerValue } from '@/utils/serviceType'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -323,7 +324,7 @@ async function saveSpareparts() {
   }
 }
 
-async function handleTriggerServiceType(nextType: 'preventif' | 'korektif' | 'troubleshooting') {
+async function handleTriggerServiceType(nextType: ServiceTypeTriggerValue) {
   if (isUpdatingServiceType.value || !realServiceReportId.value) return
   const prev = form.value.service_type
   form.value.service_type = nextType
@@ -332,7 +333,7 @@ async function handleTriggerServiceType(nextType: 'preventif' | 'korektif' | 'tr
     await api.patch(`/service-reports/${realServiceReportId.value}`, {
       service_type: nextType,
     })
-    toast.success(`Service type diubah menjadi ${nextType === 'preventif' ? 'Preventif' : nextType === 'korektif' ? 'Korektif' : 'Troubleshooting'}`)
+    toast.success(`Service type diubah menjadi ${formatServiceTypeLabel(nextType)}`)
     void refreshInBackground()
   } catch (err: any) {
     form.value.service_type = prev
@@ -429,8 +430,15 @@ async function saveForm() {
       </div>
 
       <div class="form-group">
-        <label class="form-label">Repair Action / Tindakan Perbaikan</label>
-        <textarea v-model="form.repair_action" class="form-textarea" rows="3" placeholder="Apa tindakan perbaikan yang dilakukan?"></textarea>
+        <label class="form-label">
+          {{ form.service_type === 'installation' ? 'Installation Action / Tindakan Instalasi' : 'Repair Action / Tindakan Perbaikan' }}
+        </label>
+        <textarea
+          v-model="form.repair_action"
+          class="form-textarea"
+          rows="3"
+          :placeholder="form.service_type === 'installation' ? 'Apa tindakan instalasi yang dilakukan?' : 'Apa tindakan perbaikan yang dilakukan?'"
+        ></textarea>
       </div>
 
       <!-- 2. Photo Before -->
@@ -743,10 +751,10 @@ async function saveForm() {
   gap: 6px;
   min-height: 64px;
   padding: 10px 8px;
-  border: 1px dashed var(--color-border);
+  border: 1px solid var(--color-text-muted);
   border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
+  background: var(--color-surface-raised, var(--color-surface));
+  color: var(--color-text);
   font-size: var(--font-size-xs);
   line-height: 1.35;
   text-align: center;
@@ -995,6 +1003,14 @@ async function saveForm() {
 .btn-submit-report:hover:not(:disabled) {
   transform: translateY(-1px);
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+}
+
+.btn-submit-report:disabled {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  box-shadow: none;
+  opacity: 0.7;
+  cursor: not-allowed;
 }
 
 .btn-submit-report:active:not(:disabled) {
