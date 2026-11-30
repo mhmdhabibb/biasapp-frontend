@@ -1781,7 +1781,7 @@ async function handleDownloadSavedAttachment(att: any) {
           </div>
           <div class="info-item">
             <span class="info-label">Unit</span>
-            <span class="info-value">{{ unit?.model || '-' }}</span>
+            <span class="info-value">{{ unit ? formatUnitDisplayName(unit) : '-' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">Serial Number</span>
