@@ -27,6 +27,7 @@ export const allMenuGroups: MenuGroup[] = [
         label: "sidebar.cs_dashboard",
         icon: "grid",
         route: "/customer-service/dashboard",
+        hiddenForSuperadmin: true,
       },
       {
         label: "sidebar.tech_dashboard",
@@ -123,6 +124,7 @@ export const allMenuGroups: MenuGroup[] = [
         icon: "calendar",
         route: "/customer-service/maintenance",
         module: "maintenance",
+        hiddenForSuperadmin: true,
       },
       {
         label: "sidebar.service_reports",
@@ -133,11 +135,13 @@ export const allMenuGroups: MenuGroup[] = [
         label: "Survey",
         icon: "clipboard",
         route: "/customer-service/surveys",
+        hiddenForSuperadmin: true,
       },
       {
         label: "sidebar.standalone_service_history",
         icon: "file-text",
         route: "/customer-service/standalone-service-history",
+        hiddenForSuperadmin: true,
       },
       {
         label: "sidebar.monitoring_service",
@@ -148,11 +152,13 @@ export const allMenuGroups: MenuGroup[] = [
         label: "sidebar.sparepart_requests",
         icon: "box",
         route: "/customer-service/sparepart-request",
+        hiddenForSuperadmin: true,
       },
       {
         label: "Delivery Orders",
         icon: "truck",
         route: "/customer-service/delivery",
+        hiddenForSuperadmin: true,
       },
     ],
   },
@@ -168,6 +174,7 @@ export const allMenuGroups: MenuGroup[] = [
         label: "sidebar.delivery_orders",
         icon: "truck",
         route: "/accounting/delivery-orders",
+        hiddenForSuperadmin: true,
       },
       {
         label: "sidebar.payments",
@@ -386,6 +393,9 @@ export function useNavigationMenu() {
 
             // 5. Superadmin-only items (e.g. System Settings)
             if ((item as any).superadminOnly && !isSuperadmin.value) return false;
+
+            // 5b. Items hidden from superadmin (role-specific menu cleanup)
+            if (isSuperadmin.value && item.hiddenForSuperadmin) return false;
 
             // 6. Role-restricted items: keep the role restriction, but do NOT
             //    skip the `<key>:view` permission check below. Role + view

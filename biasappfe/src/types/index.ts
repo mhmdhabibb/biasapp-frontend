@@ -690,6 +690,8 @@ export interface MenuItem {
   roles?: string[];
   /** Explicit module key (e.g. "maintenance") that hides this menu when the module is inactive. */
   module?: string;
+  /** Hide this item from the menu for superadmin users only. */
+  hiddenForSuperadmin?: boolean;
 }
 
 export interface MenuGroup {

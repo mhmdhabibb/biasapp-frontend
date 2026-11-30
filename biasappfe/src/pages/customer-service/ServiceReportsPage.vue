@@ -62,10 +62,13 @@ const customerOptions = computed(() =>
 )
 
 const unitOptions = computed(() =>
-  (units.value as any[]).map((u: any) => ({
-    value: u.id,
-    label: `${u.model} (SN: ${u.serial_number})`,
-  })),
+  (units.value as any[]).map((u: any) => {
+    const sn = u.serial_no || u.serial_number || ''
+    return {
+      value: u.id,
+      label: `${formatUnitDisplayName(u)}${sn ? ` (SN: ${sn})` : ''}`,
+    }
+  }),
 )
 
 const serviceTypeOptions = [

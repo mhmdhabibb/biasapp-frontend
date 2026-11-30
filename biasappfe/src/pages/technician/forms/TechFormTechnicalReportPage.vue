@@ -116,6 +116,7 @@ onMounted(async () => {
         product_id: item.product_id ? String(item.product_id) : '',
         item_name: item.item_name || (item.product?.name || ''),
         qty: Number(item.qty) || 1,
+        notes: item.notes || '',
       })),
       customer_signature: job.value.customer_signature_technical || initCust?.signature || '',
       technician_signature: job.value.technician_signature_technical || '',
@@ -158,6 +159,7 @@ onMounted(async () => {
           product_id: item.product_id ? String(item.product_id) : '',
           item_name: item.item_name || (item.product?.name || ''),
           qty: Number(item.qty) || 1,
+          notes: item.notes || '',
         })),
         customer_signature: data.customer_signature_technical || form.value.customer_signature || loadedCust?.signature || '',
         technician_signature: data.technician_signature_technical || form.value.technician_signature || '',
@@ -288,6 +290,7 @@ async function saveSpareparts() {
         product_id: finalProductId,
         item_name: finalItemName,
         qty: qty,
+        notes: (sp.notes || '').trim(),
       }
       if (sp.id) {
         await resources.serviceSpareparts.update(sp.id, payload)
@@ -308,6 +311,7 @@ async function saveSpareparts() {
       product_id: item.product_id ? String(item.product_id) : '',
       item_name: item.item_name || (item.product?.name || ''),
       qty: Number(item.qty) || 1,
+      notes: item.notes || '',
     }))
     await refreshInBackground()
     return true
@@ -395,14 +399,20 @@ async function saveForm() {
         </div>
       </div>
       <template v-else>
+      <div class="technical-fields">
+        <div class="section-title-row">
+          <h3 class="section-title">Detail Pekerjaan</h3>
+          <span class="section-subtitle">Isi informasi servis, tindakan, dan hasil pemeriksaan unit</span>
+        </div>
+
       <!-- 1. Customer Type -->
       <div class="form-group">
         <label class="form-label">Customer Type</label>
-        <input :value="customerType" type="text" class="form-input" readonly disabled>
+        <input :value="customerType" type="text" class="form-input readonly-value" readonly disabled>
       </div>
 
       <!-- 1b. Service Type Trigger -->
-      <div class="form-group">
+      <div class="form-group service-type-field">
         <ServiceTypeTrigger
           :service-type="form.service_type"
           :is-external="isExternalRequest"
@@ -430,13 +440,13 @@ async function saveForm() {
           <img :src="form.photo_before" alt="Photo Before" />
           <button type="button" class="btn btn-outline btn-sm w-full mt-sm text-danger" @click="clearPhoto('before')">Remove Photo</button>
         </div>
-        <div v-else class="flex gap-sm mt-xs">
-          <label class="btn btn-outline flex-1 cursor-pointer" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+        <div v-else class="photo-actions">
+          <label class="photo-action-btn cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
             Ambil Foto
             <input type="file" accept="image/*" capture="environment" style="display: none;" @change="e => handlePhoto(e, 'before')" />
           </label>
-          <label class="btn btn-outline flex-1 cursor-pointer" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+          <label class="photo-action-btn cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.2 15c.7-1.2 1-2.5.7-3.9-.6-2-2.4-3.5-4.4-3.5h-1.2c-.7-3-3.2-5.2-6.2-5.6-3-.3-5.9 1.3-7.3 4-1.2 2.5-1 6.5.5 8.8m8.7-1.6V21"/><path d="M16 16l-4-4-4 4"/></svg>
             Pilih File / Galeri
             <input type="file" accept="image/*" style="display: none;" @change="e => handlePhoto(e, 'before')" />
@@ -457,7 +467,7 @@ async function saveForm() {
       </div>
 
       <!-- 5. Machine Tested -->
-      <div class="form-group mt-lg">
+      <div class="form-group">
         <label class="flex items-center gap-sm cursor-pointer p-md" style="background: var(--color-surface-sunken); border-radius: var(--radius-sm)">
           <input type="checkbox" v-model="form.is_tested" style="width: 20px; height: 20px;">
           <span class="font-bold">Machine has been tested and works normally (opsional)</span>
@@ -465,19 +475,19 @@ async function saveForm() {
       </div>
 
       <!-- Foto Pengerjaan -->
-      <div class="form-group mt-lg">
+      <div class="form-group">
         <label class="form-label">2. Foto Instal / Service</label>
         <div v-if="form.photo_progress" class="photo-preview mb-sm">
           <img :src="form.photo_progress" alt="Foto Pengerjaan" />
           <button type="button" class="btn btn-outline btn-sm w-full mt-sm text-danger" @click="clearPhoto('progress')">Remove Photo</button>
         </div>
-        <div v-else class="flex gap-sm mt-xs">
-          <label class="btn btn-outline flex-1 cursor-pointer" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+        <div v-else class="photo-actions">
+          <label class="photo-action-btn cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
             Ambil Foto
             <input type="file" accept="image/*" capture="environment" style="display: none;" @change="e => handlePhoto(e, 'progress')" />
           </label>
-          <label class="btn btn-outline flex-1 cursor-pointer" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+          <label class="photo-action-btn cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.2 15c.7-1.2 1-2.5.7-3.9-.6-2-2.4-3.5-4.4-3.5h-1.2c-.7-3-3.2-5.2-6.2-5.6-3-.3-5.9 1.3-7.3 4-1.2 2.5-1 6.5.5 8.8m8.7-1.6V21"/><path d="M16 16l-4-4-4 4"/></svg>
             Pilih File / Galeri
             <input type="file" accept="image/*" style="display: none;" @change="e => handlePhoto(e, 'progress')" />
@@ -486,19 +496,19 @@ async function saveForm() {
       </div>
 
       <!-- 6. Photo After -->
-      <div class="form-group mt-lg">
+      <div class="form-group">
         <label class="form-label">3. Foto Selesai</label>
         <div v-if="form.photo_after" class="photo-preview mb-sm">
           <img :src="form.photo_after" alt="Photo After" />
           <button type="button" class="btn btn-outline btn-sm w-full mt-sm text-danger" @click="clearPhoto('after')">Remove Photo</button>
         </div>
-        <div v-else class="flex gap-sm mt-xs">
-          <label class="btn btn-outline flex-1 cursor-pointer" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+        <div v-else class="photo-actions">
+          <label class="photo-action-btn cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
             Ambil Foto
             <input type="file" accept="image/*" capture="environment" style="display: none;" @change="e => handlePhoto(e, 'after')" />
           </label>
-          <label class="btn btn-outline flex-1 cursor-pointer" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+          <label class="photo-action-btn cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.2 15c.7-1.2 1-2.5.7-3.9-.6-2-2.4-3.5-4.4-3.5h-1.2c-.7-3-3.2-5.2-6.2-5.6-3-.3-5.9 1.3-7.3 4-1.2 2.5-1 6.5.5 8.8m8.7-1.6V21"/><path d="M16 16l-4-4-4 4"/></svg>
             Pilih File / Galeri
             <input type="file" accept="image/*" style="display: none;" @change="e => handlePhoto(e, 'after')" />
@@ -507,7 +517,7 @@ async function saveForm() {
       </div>
 
       <!-- 7. Add Sparepart -->
-      <div class="form-group sparepart-list mt-lg">
+      <div class="form-group sparepart-list">
         <label class="form-label">Sparepart Request <span class="text-muted">(Optional)</span></label>
         <div v-for="(sp, index) in form.spareparts" :key="sp.id || index" class="sparepart-card">
           <div class="sparepart-card-header">
@@ -543,12 +553,22 @@ async function saveForm() {
             <input v-else v-model="sp.item_name" type="text" class="form-input" placeholder="Ketik nama sparepart / komponen..." />
             <input v-model.number="sp.qty" type="number" class="form-input qty-input" min="1" placeholder="Qty">
           </div>
+          <div class="sparepart-notes">
+            <label class="form-label">Alasan Pengadaan <span class="text-muted">(Optional)</span></label>
+            <textarea
+              v-model="sp.notes"
+              class="form-textarea"
+              rows="2"
+              placeholder="Jelaskan alasan kebutuhan sparepart (misal: baterai swollen, fuser film sobek, gear aus...)"
+            ></textarea>
+          </div>
         </div>
         <button type="button" class="btn btn-outline add-sparepart" @click="form.spareparts.push({ mode: 'db', product_id: '', item_name: '', qty: 1, notes: '' })">
           + Add Sparepart
         </button>
         <p v-if="form.spareparts.length === 0" class="form-hint">No sparepart request? Leave empty.</p>
         <p class="form-hint">Sparepart request also appears on Copier Service Report (for copier units).</p>
+      </div>
       </div>
 
       <!-- Section: Tanda Tangan & Verifikasi -->
@@ -679,6 +699,66 @@ async function saveForm() {
   background: var(--color-surface-sunken);
 }
 
+/* Ritme jarak antar field agar lebih lega dan mudah dipindai */
+.technical-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.technical-fields > .form-group { gap: 8px; }
+
+.readonly-value {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-medium);
+  cursor: default;
+}
+.readonly-value:disabled {
+  opacity: 1;
+  -webkit-text-fill-color: var(--color-text-secondary);
+}
+
+.service-type-field :deep(.svc-type-trigger) { padding: 14px 16px; gap: 10px; }
+.service-type-field :deep(.svc-type-trigger__label) { font-size: 13px; }
+.service-type-field :deep(.svc-type-trigger__hint) {
+  margin-top: 2px;
+  padding: 8px 10px;
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.photo-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.photo-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 64px;
+  padding: 10px 8px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.photo-action-btn:hover {
+  background: var(--color-surface-sunken);
+  border-color: var(--color-primary);
+}
+
 .sparepart-list {
   padding: 16px;
   border: 1px dashed var(--color-border);
@@ -712,6 +792,7 @@ async function saveForm() {
 }
 
 .qty-input { width: 100%; }
+.sparepart-notes { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .remove-sparepart { color: var(--color-danger); }
 .add-sparepart { width: 100%; margin-top: 12px; border-style: dashed; }
 .sig-pad-locked { opacity: 0.9; }
