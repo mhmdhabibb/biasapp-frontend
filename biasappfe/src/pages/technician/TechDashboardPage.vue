@@ -358,7 +358,11 @@ function getDisplayJobNo(job: any): string {
 
     <!-- Summary Grid -->
     <div class="top-cards">
-      <div class="card card-primary">
+      <div
+        class="card card-primary card-clickable"
+        title="Lihat New Jobs"
+        @click="router.push({ path: '/technician/call-services', query: { status: 'new' } })"
+      >
         <div class="card-header">
           <span>New Jobs</span>
           <span class="icon-wrapper">
@@ -396,7 +400,11 @@ function getDisplayJobNo(job: any): string {
         </div>
       </div>
 
-      <div class="card">
+      <div
+        class="card card-clickable"
+        title="Lihat In Progress Jobs"
+        @click="router.push({ path: '/technician/call-services', query: { status: 'in_progress' } })"
+      >
         <div class="card-header">
           <span>In Progress</span>
           <span class="icon-wrapper">
@@ -434,7 +442,11 @@ function getDisplayJobNo(job: any): string {
         </div>
       </div>
 
-      <div class="card">
+      <div
+        class="card card-clickable"
+        title="Lihat Pekerjaan Selesai Hari Ini"
+        @click="router.push({ path: '/technician/call-services', query: { status: 'completed', date: 'today' } })"
+      >
         <div class="card-header">
           <span>Completed Today</span>
           <span class="icon-wrapper">
@@ -472,7 +484,11 @@ function getDisplayJobNo(job: any): string {
         </div>
       </div>
 
-      <div class="card">
+      <div
+        class="card card-clickable card-sla-breached"
+        title="Lihat Pekerjaan Over SLA"
+        @click="router.push({ path: '/technician/call-services', query: { sla: 'breached' } })"
+      >
         <div class="card-header">
           <span>Breached SLA</span>
           <span class="icon-wrapper">
@@ -819,6 +835,24 @@ function getDisplayJobNo(job: any): string {
   flex-direction: column;
   gap: 12px;
   border: 1px solid var(--color-border);
+}
+
+.card-clickable {
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.card-clickable:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+.card-clickable:hover .icon-wrapper {
+  opacity: 1;
+}
+
+.card-sla-breached:hover {
+  border-color: rgba(239, 68, 68, 0.45);
 }
 
 .card-primary {

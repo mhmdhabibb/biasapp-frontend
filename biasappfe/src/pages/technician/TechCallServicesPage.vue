@@ -108,9 +108,53 @@ const filterTypeOptions = [
 ]
 
 const filterStatus = ref('')
+const filterSla = ref('')
 const filterDate = ref('')
 const filterCustomer = ref('')
 const filterServiceNo = ref('')
+
+const filterSlaOptions = [
+  { value: '', label: 'Semua SLA' },
+  { value: 'breached', label: 'Over SLA (> 2 Jam)' },
+]
+
+function getSlaHours(job: any): number {
+  const targetStr =
+    job?.scheduled_date ||
+    job?.delivery_order?.delivery_date ||
+    job?.survey?.scheduled_date ||
+    job?.service_report?.service_date ||
+    job?.created_at ||
+    ''
+  if (!targetStr) return 0
+  const target = new Date(targetStr).getTime()
+  if (isNaN(target)) return 0
+  return (Date.now() - target) / (1000 * 60 * 60)
+}
+
+function isOverSlaJob(job: any): boolean {
+  if (!job || job.is_adapted_sr) return false
+  if (job.status === 'completed' || job.status === 'cancelled') return false
+  return getSlaHours(job) > 2
+}
+
+function formatOverSlaDuration(job: any): string {
+  const hrs = getSlaHours(job)
+  if (hrs <= 2) return ''
+  if (hrs >= 24) {
+    const days = Math.floor(hrs / 24)
+    const remHours = Math.round(hrs % 24)
+    return remHours > 0 ? `+${days}h ${remHours}j` : `+${days} hari`
+  }
+  return `+${hrs.toFixed(1)} jam`
+}
+
+function clearSlaFilter() {
+  filterSla.value = ''
+  if (route.query.sla || route.query.status || route.query.date) {
+    router.replace({ path: route.path })
+  }
+}
 
 function isDeliveryJob(job: any): boolean {
   if (!job) return false
@@ -301,9 +345,42 @@ function onCustomDateChange() {
   }
 }
 
+watch(
+  () => route.query,
+  (q) => {
+    if (q.sla === 'breached') {
+      filterSla.value = 'breached'
+      filterStatus.value = ''
+      filterDate.value = ''
+      dateFilterTab.value = 'all'
+    } else if (q.status) {
+      filterSla.value = ''
+      filterStatus.value = String(q.status)
+      if (q.date === 'today') {
+        dateFilterTab.value = 'today'
+        filterDate.value = todayStr.value
+      } else {
+        dateFilterTab.value = 'all'
+        filterDate.value = ''
+      }
+    } else {
+      filterSla.value = ''
+    }
+  },
+  { immediate: true },
+)
+
 const filteredJobs = computed(() => {
   return myJobs.value.filter(job => {
-    if (filterStatus.value && job.status !== filterStatus.value) return false
+    if (filterSla.value === 'breached' && !isOverSlaJob(job)) return false
+
+    if (filterStatus.value) {
+      if (filterStatus.value === 'new') {
+        if (job.status !== 'scheduled' && job.status !== 'assigned') return false
+      } else if (job.status !== filterStatus.value) {
+        return false
+      }
+    }
 
     if (filterType.value) {
       const jt = String(job.job_type || '').toLowerCase()
@@ -323,8 +400,10 @@ const filteredJobs = computed(() => {
       }
     }
     
-    // Timezone-safe date filtering
-    const jd = jobDate(job)
+    // Timezone-safe date filtering (for Completed Today, compare updated_at if completed)
+    const jd = (filterStatus.value === 'completed' && dateFilterTab.value === 'today' && job.updated_at)
+      ? job.updated_at
+      : jobDate(job)
     const jdLocal = toLocalDateStr(jd)
     if (dateFilterTab.value === 'upcoming') {
       if (jdLocal && jdLocal < todayStr.value) return false
@@ -342,6 +421,9 @@ const filteredJobs = computed(() => {
     }
     return true
   }).sort((a, b) => {
+    if (filterSla.value === 'breached') {
+      return getSlaHours(b) - getSlaHours(a)
+    }
     const timeA = new Date(jobDate(a)).getTime() || 0
     const timeB = new Date(jobDate(b)).getTime() || 0
     if (dateFilterTab.value === 'upcoming' || filterDate.value) {
@@ -362,7 +444,9 @@ function getUnitName(unitId: number | null) {
 
 const filterStatusOptions = [
   { value: '', label: 'All Statuses' },
+  { value: 'new', label: 'New (Scheduled / Assigned)' },
   { value: 'pending', label: 'Pending' },
+  { value: 'scheduled', label: 'Scheduled' },
   { value: 'assigned', label: 'Assigned' },
   { value: 'in_progress', label: 'In Progress' },
   { value: 'draft', label: 'Draft' },
@@ -382,7 +466,7 @@ const paginatedJobs = computed(() => {
   return filteredJobs.value.slice(start, start + perPage)
 })
 
-watch([filterStatus, filterDate, dateFilterTab, filterCustomer, filterServiceNo], () => {
+watch([filterStatus, filterSla, filterDate, dateFilterTab, filterCustomer, filterServiceNo], () => {
   currentPage.value = 1
 })
 
@@ -647,7 +731,7 @@ async function handleDownloadRowJob(job: any) {
 
 <template>
   <div class="tech-call-services">
-    <PageHeader title="Call Service (My Jobs)">
+    <PageHeader :title="filterSla === 'breached' ? 'Over SLA (Breached SLA)' : 'Call Service (My Jobs)'">
       <template #actions>
         <button class="btn btn-outline btn-sm" @click="exportToPdf" style="display: flex; align-items: center; gap: 6px;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -721,7 +805,27 @@ async function handleDownloadRowJob(job: any) {
           <label class="form-label">Status</label>
           <CustomSelect v-model="filterStatus" class="form-select" :options="filterStatusOptions" />
         </div>
+        <div class="form-group mb-0">
+          <label class="form-label">SLA</label>
+          <CustomSelect v-model="filterSla" class="form-select" :options="filterSlaOptions" />
+        </div>
       </div>
+    </div>
+
+    <div
+      v-if="filterSla === 'breached'"
+      class="over-sla-banner mb-md"
+    >
+      <div class="over-sla-banner-left">
+        <span class="over-sla-dot"></span>
+        <div>
+          <strong>Menampilkan Pekerjaan Over SLA ({{ filteredJobs.length }})</strong>
+          <span class="over-sla-sub"> — Melewati batas waktu respon 2 jam dari jadwal penugasan</span>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline" @click="clearSlaFilter">
+        Tampilkan Semua Pekerjaan
+      </button>
     </div>
 
     <div class="card">
@@ -765,10 +869,15 @@ async function handleDownloadRowJob(job: any) {
               </td>
               <td>{{ getJobUnitDisplay(job) }}</td>
               <td>
-                <span v-if="jobDate(job)" class="scheduled-date-cell">
-                  {{ new Date(jobDate(job)).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) }}
-                </span>
-                <span v-else class="text-muted">-</span>
+                <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
+                  <span v-if="jobDate(job)" class="scheduled-date-cell">
+                    {{ new Date(jobDate(job)).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) }}
+                  </span>
+                  <span v-else class="text-muted">-</span>
+                  <span v-if="isOverSlaJob(job)" class="over-sla-badge">
+                    OVER SLA ({{ formatOverSlaDuration(job) }})
+                  </span>
+                </div>
               </td>
               <td>
                 <span class="badge" :class="'badge-' + (job.status === 'in_progress' ? 'info' : job.status === 'pending' || job.status === 'assigned' ? 'warning' : job.status === 'completed' ? 'success' : 'secondary')">
@@ -828,9 +937,14 @@ async function handleDownloadRowJob(job: any) {
         >
           <div class="mobile-job-header">
             <span class="mobile-job-no">{{ jobRefNo(job) }}</span>
-            <span class="badge" :class="'badge-' + (job.status === 'in_progress' ? 'info' : job.status === 'pending' || job.status === 'assigned' ? 'warning' : job.status === 'completed' ? 'success' : 'secondary')">
-              {{ job.status.toUpperCase().replace('_', ' ') }}
-            </span>
+            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+              <span v-if="isOverSlaJob(job)" class="over-sla-badge">
+                OVER SLA ({{ formatOverSlaDuration(job) }})
+              </span>
+              <span class="badge" :class="'badge-' + (job.status === 'in_progress' ? 'info' : job.status === 'pending' || job.status === 'assigned' || job.status === 'scheduled' ? 'warning' : job.status === 'completed' ? 'success' : 'secondary')">
+                {{ job.status.toUpperCase().replace('_', ' ') }}
+              </span>
+            </div>
           </div>
 
           <div class="mobile-job-body">
@@ -1006,9 +1120,56 @@ async function handleDownloadRowJob(job: any) {
 <style scoped>
 .filters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--space-md);
   align-items: end;
+}
+
+.over-sla-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  color: #991b1b;
+  font-size: 13px;
+}
+
+.over-sla-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.over-sla-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.18);
+  flex-shrink: 0;
+}
+
+.over-sla-sub {
+  color: #b91c1c;
+  font-size: 12.5px;
+}
+
+.over-sla-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
 }
 
 .date-filter-wrapper {
