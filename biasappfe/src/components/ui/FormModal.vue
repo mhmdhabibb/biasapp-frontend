@@ -20,9 +20,14 @@ const emit = defineEmits<{
 
 const modalRef = ref<HTMLElement | null>(null)
 
+function requestClose() {
+  if (props.loading) return
+  emit('close')
+}
+
 function handleKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
-    emit('close')
+    requestClose()
   }
 }
 
@@ -37,7 +42,7 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="open" class="modal-overlay" @mousedown.self="emit('close')">
+      <div v-if="open" class="modal-overlay" @mousedown.self="requestClose">
         <div
           ref="modalRef"
           class="modal-content"
@@ -51,7 +56,8 @@ onUnmounted(() => {
             <button
               class="modal-close"
               aria-label="Tutup"
-              @click="emit('close')"
+              :disabled="props.loading"
+              @click="requestClose"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <line x1="18" y1="6" x2="6" y2="18"/>
@@ -66,7 +72,7 @@ onUnmounted(() => {
 
           <div class="modal-footer">
             <slot name="footer">
-              <button class="btn btn-outline" :disabled="props.loading" @click="emit('close')">Cancel</button>
+              <button class="btn btn-outline" :disabled="props.loading" @click="requestClose">Cancel</button>
               <button class="btn btn-accent" :disabled="props.loading" @click="emit('submit')">
                 <span v-if="props.loading">Menyimpan...</span>
                 <span v-else>{{ props.submitLabel || 'Save' }}</span>

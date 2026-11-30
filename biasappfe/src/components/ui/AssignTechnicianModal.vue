@@ -26,6 +26,7 @@ const props = withDefaults(
     instructionsRequired?: boolean;
     loading?: boolean;
     submitLabel?: string;
+    loadingLabel?: string;
   }>(),
   {
     title: "Assign Teknisi",
@@ -38,6 +39,7 @@ const props = withDefaults(
     instructionsRequired: false,
     loading: false,
     submitLabel: "Assign Teknisi",
+    loadingLabel: "Menyimpan...",
   },
 );
 
@@ -96,6 +98,7 @@ watch(
 );
 
 function handleSubmit() {
+  if (props.loading) return
   if (!form.technician_id) {
     toast.warning("Pilih Kepala Teknisi terlebih dahulu.");
     return;
@@ -121,6 +124,7 @@ function handleSubmit() {
     :open="open"
     :title="title"
     max-width="520px"
+    :loading="loading"
     @close="emit('close')"
     @submit="handleSubmit"
   >
@@ -198,18 +202,30 @@ function handleSubmit() {
       </button>
       <button
         type="button"
-        class="btn btn-primary assign-icon-btn"
+        class="btn btn-primary assign-submit-btn"
         :disabled="loading"
-        :title="submitLabel"
+        :aria-busy="loading"
+        :title="loading ? loadingLabel : submitLabel"
         @click="handleSubmit"
       >
-        <svg v-if="!loading" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <span v-if="loading" class="assign-spinner" aria-hidden="true"></span>
+        <svg
+          v-else
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
           <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
           <circle cx="8.5" cy="7" r="4"></circle>
           <line x1="20" y1="8" x2="20" y2="14"></line>
           <line x1="23" y1="11" x2="17" y2="11"></line>
         </svg>
-        <span v-else class="assign-loading-dot">...</span>
+        <span>{{ loading ? loadingLabel : submitLabel }}</span>
       </button>
     </template>
   </FormModal>
@@ -227,10 +243,33 @@ function handleSubmit() {
   gap: 3px;
 }
 
+.assign-submit-btn {
+  min-width: 150px;
+}
+
+.assign-spinner {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: assign-spin 0.65s linear infinite;
+}
+
+@keyframes assign-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .member-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-height: 164px;
+  overflow-y: auto;
+  padding: 2px;
 }
 
 .member-chip {

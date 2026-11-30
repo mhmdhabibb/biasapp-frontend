@@ -2098,7 +2098,7 @@ onUnmounted(() => {
             <line x1="20" y1="8" x2="20" y2="14"></line>
             <line x1="23" y1="11" x2="17" y2="11"></line>
           </svg>
-          <span v-else>...</span>
+          <span v-else class="btn-spinner" aria-label="Assigning..."></span>
         </button>
       </template>
     </FormModal>

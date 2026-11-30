@@ -33,8 +33,14 @@ const isOpen = ref(false)
 const searchQuery = ref('')
 const highlightedIndex = ref(-1)
 const dropdownRef = ref<HTMLElement>()
+const panelRef = ref<HTMLElement>()
 const listRef = ref<HTMLElement>()
 const searchInputRef = ref<HTMLInputElement>()
+
+// Dropdown di-teleport ke <body> dan diposisikan fixed agar tidak terpotong
+// oleh container yang punya overflow (mis. body modal).
+const dropdownStyle = ref<Record<string, string>>({})
+const openedUp = ref(false)
 
 const safeOptions = computed(() => (Array.isArray(props.options) ? props.options : []))
 
@@ -75,13 +81,44 @@ function toggle() {
   isOpen.value ? close() : open()
 }
 
+function updatePosition() {
+  const trigger = dropdownRef.value
+  if (!trigger) return
+  const rect = trigger.getBoundingClientRect()
+  const gap = 6
+  const viewportW = window.innerWidth
+  const viewportH = window.innerHeight
+
+  const width = Math.max(rect.width, 160)
+  const left = Math.min(Math.max(8, rect.left), Math.max(8, viewportW - width - 8))
+
+  const spaceBelow = viewportH - rect.bottom - gap - 12
+  const spaceAbove = rect.top - gap - 12
+  const openUp = spaceBelow < 200 && spaceAbove > spaceBelow
+  const available = Math.max(0, openUp ? spaceAbove : spaceBelow)
+
+  openedUp.value = openUp
+  dropdownStyle.value = {
+    position: 'fixed',
+    left: `${left}px`,
+    width: `${width}px`,
+    maxHeight: `${Math.max(140, Math.min(available, 420))}px`,
+    zIndex: '1000',
+    ...(openUp
+      ? { bottom: `${Math.max(8, viewportH - rect.top + gap)}px` }
+      : { top: `${Math.max(8, rect.bottom + gap)}px` }),
+  }
+}
+
 function open() {
   if (props.disabled) return
+  updatePosition()
   isOpen.value = true
   searchQuery.value = ''
   highlightedIndex.value = -1
   nextTick(() => {
-    searchInputRef.value?.focus()
+    updatePosition()
+    searchInputRef.value?.focus({ preventScroll: true })
   })
 }
 
@@ -139,6 +176,7 @@ function handleKeydown(e: KeyboardEvent) {
       break
     case 'Escape':
       e.preventDefault()
+      e.stopPropagation()
       close()
       break
   }
@@ -152,19 +190,28 @@ function scrollToHighlighted() {
 }
 
 function handleClickOutside(e: MouseEvent) {
-  if (dropdownRef.value && !dropdownRef.value.contains(e.target as Node)) {
-    close()
-  }
+  const target = e.target as Node
+  if (dropdownRef.value?.contains(target)) return
+  if (panelRef.value?.contains(target)) return
+  close()
 }
 
 watch(isOpen, (open) => {
   if (open) {
     document.addEventListener('mousedown', handleClickOutside)
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
   } else {
     document.removeEventListener('mousedown', handleClickOutside)
+    window.removeEventListener('resize', updatePosition)
+    window.removeEventListener('scroll', updatePosition, true)
   }
 })
-onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutside))
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', handleClickOutside)
+  window.removeEventListener('resize', updatePosition)
+  window.removeEventListener('scroll', updatePosition, true)
+})
 
 watch(() => searchQuery.value, () => {
   highlightedIndex.value = visibleOptions.value.length >0 ? 0 : -1
@@ -194,58 +241,66 @@ watch(() => searchQuery.value, () => {
       </span>
     </button>
 
-    <Transition name="dropdown">
-      <div v-if="isOpen" class="custom-select__dropdown">
-        <div v-if="searchable && safeOptions.length > 5" class="custom-select__search-wrap">
-          <svg class="custom-select__search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <circle cx="7" cy="7" r="5.25" stroke="currentColor" stroke-width="1.5"/>
-            <path d="M11 11L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-          <input
-            ref="searchInputRef"
-            v-model="searchQuery"
-            type="text"
-            class="custom-select__search"
-            placeholder="Search..."
-            @keydown="handleKeydown"
-          >
-        </div>
-        <ul ref="listRef" class="custom-select__list" role="listbox">
-          <li
-            v-for="(option, idx) in visibleOptions"
-            :key="option.value"
-            class="custom-select__option"
-            :class="{
-              'is-selected': isSelected(option),
-              'is-highlighted': idx === highlightedIndex,
-              'is-disabled': option.disabled,
-            }"
-            role="option"
-            :aria-selected="isSelected(option)"
-            :aria-disabled="option.disabled"
-            @mouseenter="highlightedIndex = idx"
-            @click="select(option)"
-          >
-            <span class="custom-select__option-left">
-              <input v-if="multiple" type="checkbox" class="custom-select__checkbox" :checked="isSelected(option)" tabindex="-1" @click.stop="select(option)" />
-              <span class="custom-select__option-label">{{ option.label }}</span>
-            </span>
-            <svg v-if="!multiple && isSelected(option)" class="custom-select__check" width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <Teleport to="body">
+      <Transition name="dropdown">
+        <div
+          v-if="isOpen"
+          ref="panelRef"
+          class="custom-select__dropdown custom-select__dropdown--floating"
+          :class="{ 'is-opened-up': openedUp }"
+          :style="dropdownStyle"
+        >
+          <div v-if="searchable && safeOptions.length > 5" class="custom-select__search-wrap">
+            <svg class="custom-select__search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <circle cx="7" cy="7" r="5.25" stroke="currentColor" stroke-width="1.5" />
+              <path d="M11 11L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </svg>
-          </li>
-          <li v-if="loading" class="custom-select__empty" style="color: var(--color-primary); font-weight: 500;">
-            Memuat data...
-          </li>
-          <li v-else-if="filteredOptions.length === 0" class="custom-select__empty">
-            Tidak ada data ditemukan
-          </li>
-          <li v-else-if="filteredOptions.length > visibleOptions.length" class="custom-select__empty">
-            Menampilkan {{ visibleOptions.length }} dari {{ filteredOptions.length }} — ketik untuk memfilter
-          </li>
-        </ul>
-      </div>
-    </Transition>
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="text"
+              class="custom-select__search"
+              placeholder="Search..."
+              @keydown="handleKeydown"
+            />
+          </div>
+          <ul ref="listRef" class="custom-select__list" role="listbox">
+            <li
+              v-for="(option, idx) in visibleOptions"
+              :key="option.value"
+              class="custom-select__option"
+              :class="{
+                'is-selected': isSelected(option),
+                'is-highlighted': idx === highlightedIndex,
+                'is-disabled': option.disabled,
+              }"
+              role="option"
+              :aria-selected="isSelected(option)"
+              :aria-disabled="option.disabled"
+              @mouseenter="highlightedIndex = idx"
+              @click="select(option)"
+            >
+              <span class="custom-select__option-left">
+                <input v-if="multiple" type="checkbox" class="custom-select__checkbox" :checked="isSelected(option)" tabindex="-1" @click.stop="select(option)" />
+                <span class="custom-select__option-label">{{ option.label }}</span>
+              </span>
+              <svg v-if="!multiple && isSelected(option)" class="custom-select__check" width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </li>
+            <li v-if="loading" class="custom-select__empty" style="color: var(--color-primary); font-weight: 500;">
+              Memuat data...
+            </li>
+            <li v-else-if="filteredOptions.length === 0" class="custom-select__empty">
+              Tidak ada data ditemukan
+            </li>
+            <li v-else-if="filteredOptions.length > visibleOptions.length" class="custom-select__empty">
+              Menampilkan {{ visibleOptions.length }} dari {{ filteredOptions.length }} — ketik untuk memfilter
+            </li>
+          </ul>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -347,6 +402,26 @@ watch(() => searchQuery.value, () => {
   border-radius: var(--radius-md);
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
   overflow: hidden;
+}
+
+/* Dropdown mengambang (di-teleport ke body) */
+.custom-select__dropdown--floating {
+  position: fixed;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  width: auto;
+  margin-top: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
+
+.custom-select__dropdown--floating .custom-select__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 
 .custom-select__search-wrap {
