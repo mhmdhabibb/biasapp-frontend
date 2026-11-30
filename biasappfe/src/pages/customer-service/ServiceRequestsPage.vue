@@ -116,7 +116,7 @@ const standaloneCount = ref<number | null>(null);
 const activeAddButtonLabel = computed(() => {
   switch (listTab.value) {
     case "external":
-      return "Log Complaint (External)";
+      return "Log Complaint (Service External)";
     case "delivery":
       return "Delivery & Installation";
     case "visit":
@@ -128,7 +128,7 @@ const activeAddButtonLabel = computed(() => {
     case "standalone":
       return "Log Complaint (Stand Alone)";
     default:
-      return "Log Complaint (Internal)";
+      return "Log Complaint (Service Contract)";
   }
 });
 
@@ -1231,7 +1231,7 @@ onUnmounted(() => {
         :aria-selected="listTab === 'internal'"
         @click="listTab = 'internal'"
       >
-        Services Internal ({{ internalRequests.length }})
+        Service Contract ({{ internalRequests.length }})
       </button>
       <button
         type="button"
@@ -1241,7 +1241,7 @@ onUnmounted(() => {
         :aria-selected="listTab === 'external'"
         @click="listTab = 'external'"
       >
-        Services External ({{ externalRequests.length }})
+        Service External ({{ externalRequests.length }})
       </button>
       <button
         type="button"

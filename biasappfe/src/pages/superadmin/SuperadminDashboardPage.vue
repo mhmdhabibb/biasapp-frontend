@@ -1,40 +1,69 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { prefetchRoute } from '@/router'
 import { api } from '@/services/api'
+import { useMasterStore } from '@/composables/useMasterStore'
 import DashboardSkeleton from '@/components/ui/DashboardSkeleton.vue'
+import FormModal from '@/components/ui/FormModal.vue'
 import type { SuperadminDashboardStats } from '@/types'
+import { getAssignedTeamDisplay, isTechnicianAssignedToJob } from '@/utils/jobTechnician'
 import { getCached } from '@/utils/requestCache'
 
-const STORAGE_KEY = 'bias_sa_dashboard_stats_v1'
-let lastSuperadminStats: SuperadminDashboardStats | null = null
+type JobCategoryKey =
+  | 'service_contract'
+  | 'service_external'
+  | 'service_warranty'
+  | 'delivery'
+  | 'visit'
+  | 'survey'
 
-function loadPersistedStats(): SuperadminDashboardStats | null {
-  if (lastSuperadminStats) return lastSuperadminStats
-  const memCached = (getCached<any>('GET:/dashboard/superadmin')?.data ?? null) as SuperadminDashboardStats | null
-  if (memCached) {
-    lastSuperadminStats = memCached
-    return memCached
-  }
+interface PersistedSnapshot {
+  stats: SuperadminDashboardStats | null
+  technicians: any[]
+  jobOrders: any[]
+  serviceRequests: any[]
+}
+
+const STORAGE_KEY = 'bias_sa_exec_dashboard_v3'
+let memSnapshot: PersistedSnapshot | null = null
+
+function extractList(res: any): any[] {
+  if (!res) return []
+  if (Array.isArray(res)) return res
+  if (Array.isArray(res.data)) return res.data
+  if (Array.isArray(res.data?.items)) return res.data.items
+  if (Array.isArray(res.data?.data)) return res.data.data
+  if (Array.isArray(res.items)) return res.items
+  return []
+}
+
+function loadSnapshot(): PersistedSnapshot {
+  if (memSnapshot && memSnapshot.stats) return memSnapshot
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as SuperadminDashboardStats
-      if (parsed && parsed.master_data && parsed.service) {
-        lastSuperadminStats = parsed
+      const parsed = JSON.parse(raw) as PersistedSnapshot
+      if (parsed && parsed.stats) {
+        memSnapshot = parsed
         return parsed
       }
     }
   } catch {
-    /* ignore storage parse errors */
+    /* ignore */
   }
-  return null
+  const cachedStats = (getCached<any>('GET:/dashboard/superadmin')?.data ?? null) as SuperadminDashboardStats | null
+  return {
+    stats: cachedStats,
+    technicians: [],
+    jobOrders: [],
+    serviceRequests: [],
+  }
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('bias:auth-logout', () => {
-    lastSuperadminStats = null
+    memSnapshot = null
     try {
       sessionStorage.removeItem(STORAGE_KEY)
     } catch {
@@ -44,43 +73,87 @@ if (typeof window !== 'undefined') {
 }
 
 const router = useRouter()
-const initialCached = loadPersistedStats()
+const masterStore = useMasterStore()
+const initial = loadSnapshot()
 
-const isLoading = ref(!initialCached)
+const stats = ref<SuperadminDashboardStats | null>(initial.stats)
+const techList = ref<any[]>(
+  initial.technicians.length > 0 ? initial.technicians : ((masterStore.technicians.value as any[]) || []),
+)
+const jobList = ref<any[]>(
+  initial.jobOrders.length > 0 ? initial.jobOrders : ((masterStore.jobOrders.value as any[]) || []),
+)
+const srList = ref<any[]>(
+  initial.serviceRequests.length > 0 ? initial.serviceRequests : ((masterStore.serviceRequests.value as any[]) || []),
+)
+
+const isLoading = ref(!stats.value)
 const isRefreshing = ref(false)
 const errorMessage = ref('')
-const stats = ref<SuperadminDashboardStats | null>(initialCached)
 
-// Interactive states (pure client-side exploration of existing stats)
-const selectedMonthIdx = ref<number>(-1)
-const activeTrendSeries = ref<'all' | 'sr' | 'jo' | 'completed'>('all')
-const activeJobBarIdx = ref<number | null>(null)
-const activeReportSeg = ref<'completed' | 'active' | 'pending' | null>(null)
-const moduleGroupTab = ref<'all' | 'sales_rental' | 'services' | 'master'>('all')
+// Interactive states for Over SLA inspection & filtering
+const showOverSlaModal = ref(false)
+const overSlaTechFilter = ref<string>('all')
+const overSlaTypeFilter = ref<'all' | JobCategoryKey>('all')
+const activeJobTypeHover = ref<JobCategoryKey | null>(null)
 
-async function fetchStats(silent = false) {
+async function fetchAllDashboardData(silent = false) {
   if (!silent && !stats.value) isLoading.value = true
   else isRefreshing.value = true
   errorMessage.value = ''
+
   try {
-    const res = await api.get<{ data: SuperadminDashboardStats }>(
-      '/dashboard/superadmin',
-      !silent && !stats.value,
-      !silent,
-    )
-    const next = (res as any)?.data ?? (res as any) ?? null
-    if (next) {
-      stats.value = next
-      lastSuperadminStats = next
-      try {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-      } catch {
-        /* ignore quota errors */
-      }
+    const track = !silent && !stats.value
+    const [statsRes, techRes, joRes, srRes] = await Promise.allSettled([
+      api.get<{ data: SuperadminDashboardStats }>('/dashboard/superadmin', track, !silent),
+      api.get<any>('/technicians/?page=1&limit=200', false, !silent),
+      api.get<any>('/job-orders/?page=1&limit=500', false, !silent),
+      api.get<any>('/service-requests/?page=1&limit=500', false, !silent),
+    ])
+
+    if (statsRes.status === 'fulfilled') {
+      const nextStats = (statsRes.value as any)?.data ?? (statsRes.value as any) ?? null
+      if (nextStats) stats.value = nextStats
+    } else if (!stats.value) {
+      throw statsRes.reason
+    }
+
+    if (techRes.status === 'fulfilled') {
+      const list = extractList(techRes.value).map((t: any) => ({
+        ...t,
+        name: t.user?.name || t.name || t.user?.username || 'Teknisi',
+      }))
+      if (list.length > 0 || techList.value.length === 0) techList.value = list
+    }
+
+    if (joRes.status === 'fulfilled') {
+      jobList.value = extractList(joRes.value)
+    }
+
+    if (srRes.status === 'fulfilled') {
+      srList.value = extractList(srRes.value)
+    }
+
+    // Warm customers silently if needed to resolve customer names on Over SLA jobs
+    if ((masterStore.customers.value || []).length === 0) {
+      void masterStore.refreshOnly(['customers'], false, 60000)
+    }
+
+    const nextSnap: PersistedSnapshot = {
+      stats: stats.value,
+      technicians: techList.value,
+      jobOrders: jobList.value,
+      serviceRequests: srList.value,
+    }
+    memSnapshot = nextSnap
+    try {
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(nextSnap))
+    } catch {
+      /* ignore storage quota */
     }
   } catch (err: any) {
     if (!stats.value) {
-      errorMessage.value = err?.message || 'Gagal memuat statistik Superadmin Dashboard.'
+      errorMessage.value = err?.message || 'Gagal memuat data Superadmin Dashboard.'
     }
   } finally {
     isLoading.value = false
@@ -99,9 +172,9 @@ function warm(path: string) {
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
-  void fetchStats(Boolean(stats.value))
+  void fetchAllDashboardData(Boolean(stats.value))
   refreshTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') void fetchStats(true)
+    if (document.visibilityState === 'visible') void fetchAllDashboardData(true)
   }, 30000)
 })
 
@@ -109,289 +182,533 @@ onUnmounted(() => {
   if (refreshTimer) clearInterval(refreshTimer)
 })
 
-const md = computed(() => stats.value?.master_data)
-const svc = computed(() => stats.value?.service)
-
 function pct(part: number, total: number): number {
   if (!total) return 0
   return Math.round((part / total) * 100)
 }
 
-const serviceCompletionRate = computed(() => {
-  const sr = svc.value?.service_reports
-  if (!sr || sr.total === 0) return 0
-  return pct(sr.completed, sr.total)
+// ============================================================================
+// 1. PRODUCTS SUMMARY (Installed [sebelumnya Sold], Rented, Available)
+// ============================================================================
+const unitsSummary = computed(() => {
+  const u = stats.value?.master_data?.units
+  const total = u?.total ?? 0
+  const available = u?.available ?? 0
+  const installed = u?.sold ?? 0
+  const rented = u?.rented ?? 0
+  return {
+    total,
+    available,
+    installed,
+    rented,
+    availablePct: pct(available, total),
+    installedPct: pct(installed, total),
+    rentedPct: pct(rented, total),
+  }
 })
 
-const joCompletionRate = computed(() => {
-  const jo = svc.value?.job_orders
-  if (!jo || jo.total === 0) return 0
-  return pct(jo.completed, jo.total)
+// ============================================================================
+// 2. SERVICES BREAKDOWN (Service Contract, Service External, Service Warranty)
+// ============================================================================
+const srById = computed(() => {
+  const map = new Map<string, any>()
+  for (const r of srList.value) {
+    if (r?.id != null) map.set(String(r.id), r)
+  }
+  return map
 })
 
-const trendItems = computed(() => svc.value?.monthly_trend || [])
+function isWarrantyRequest(r: any): boolean {
+  if (!r) return false
+  const reqNo = String(r.request_no || '').toUpperCase()
+  const problem = String(r.problem_description || '')
+  const svcType = String(r.service_type || '').toLowerCase()
+  const custCat = String(r.customer_category || '').toLowerCase()
+  if (
+    reqNo.startsWith('MT-') ||
+    problem.includes('[MAINTENANCE_VISIT]') ||
+    svcType === 'maintenance' ||
+    svcType === 'warranty' ||
+    custCat === 'maintenance' ||
+    custCat === 'warranty' ||
+    custCat === 'service warranty'
+  ) {
+    return true
+  }
+  const linkedJo = jobList.value.find((j: any) => String(j.service_request_id || '') === String(r.id))
+  const joType = String(linkedJo?.job_type || '').toLowerCase()
+  return joType === 'maintenance_visit' || joType === 'maintenance' || joType === 'warranty'
+}
 
-watch(
-  trendItems,
-  (list) => {
-    if (!list.length) return
-    if (selectedMonthIdx.value >= 0 && selectedMonthIdx.value < list.length) return
-    let lastActive = list.length - 1
-    for (let i = list.length - 1; i >= 0; i--) {
-      const m = list[i]
-      if (m && (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0) > 0) {
-        lastActive = i
-        break
+const servicesSummary = computed(() => {
+  const apiSr = stats.value?.service?.service_requests
+  const apiJoMaint = stats.value?.service?.job_orders?.by_type?.maintenance ?? 0
+
+  if (srList.value.length > 0) {
+    let contractCount = 0
+    let externalCount = 0
+    let warrantyFromSr = 0
+    let pendingCount = 0
+
+    for (const r of srList.value) {
+      const st = String(r.status || '').toLowerCase()
+      if (st === 'pending' || st === 'open') pendingCount++
+
+      if (r.is_external) {
+        externalCount++
+      } else if (isWarrantyRequest(r)) {
+        warrantyFromSr++
+      } else {
+        contractCount++
       }
     }
-    selectedMonthIdx.value = lastActive
-  },
-  { immediate: true },
-)
 
-const selectedMonthData = computed(() => {
-  const list = trendItems.value
-  if (!list.length) return null
-  const idx = selectedMonthIdx.value >= 0 && selectedMonthIdx.value < list.length
-    ? selectedMonthIdx.value
-    : list.length - 1
-  return list[idx] || null
-})
+    // Count standalone maintenance job orders that don't point to a counted warranty SR
+    const standaloneMaintJos = jobList.value.filter((j: any) => {
+      const jt = String(j?.job_type || '').toLowerCase()
+      const isMaint =
+        jt === 'maintenance' ||
+        jt === 'maintenance_visit' ||
+        String(j?.job_order_no || '').toUpperCase().startsWith('MT-')
+      if (!isMaint) return false
+      if (!j.service_request_id) return true
+      const linked = srById.value.get(String(j.service_request_id))
+      return !linked
+    }).length
 
-function monthTotalForFilter(m: any): number {
-  if (!m) return 0
-  if (activeTrendSeries.value === 'sr') return m.service_requests || 0
-  if (activeTrendSeries.value === 'jo') return m.job_orders || 0
-  if (activeTrendSeries.value === 'completed') return m.completed_reports || 0
-  return (m.service_requests || 0) + (m.job_orders || 0) + (m.completed_reports || 0)
-}
-
-const maxTrendStack = computed(() => {
-  let max = 1
-  for (const m of trendItems.value) {
-    const sum = monthTotalForFilter(m)
-    if (sum > max) max = sum
+    const warrantyCount = Math.max(warrantyFromSr + standaloneMaintJos, apiJoMaint)
+    const total = contractCount + externalCount + warrantyCount
+    return {
+      total,
+      contract: contractCount,
+      external: externalCount,
+      warranty: warrantyCount,
+      pending: pendingCount,
+    }
   }
-  return max
-})
 
-function stackSegmentHeight(val: number): string {
-  if (!val || val <= 0) return '0px'
-  const px = Math.max(6, Math.round((val / maxTrendStack.value) * 80))
-  return `${px}px`
-}
-
-function toggleTrendSeries(series: 'sr' | 'jo' | 'completed') {
-  activeTrendSeries.value = activeTrendSeries.value === series ? 'all' : series
-}
-
-const jobTypeBars = computed(() => {
-  const bt = svc.value?.job_orders?.by_type
-  if (!bt) return []
-  return [
-    { label: 'Service', value: bt.service, color: '#2563eb', softBg: '#dbeafe', text: '#1d4ed8', route: '/customer-service/service-requests' },
-    { label: 'Delivery', value: bt.delivery, color: '#059669', softBg: '#d1fae5', text: '#047857', route: '/accounting/delivery-orders' },
-    { label: 'Copier Visit', value: bt.visit, color: '#7c3aed', softBg: '#ede9fe', text: '#6d28d9', route: '/customer-service/copier-reports' },
-    { label: 'Service Warranty', value: bt.maintenance, color: '#d97706', softBg: '#fef3c7', text: '#b45309', route: '/customer-service/maintenance' },
-    { label: 'Survey', value: bt.survey, color: '#0891b2', softBg: '#cffafe', text: '#0e7490', route: '/customer-service/surveys' },
-  ]
-})
-
-const maxJobTypeValue = computed(() =>
-  Math.max(1, ...jobTypeBars.value.map((b) => b.value)),
-)
-
-const activeJobBar = computed(() => {
-  if (activeJobBarIdx.value === null) return null
-  return jobTypeBars.value[activeJobBarIdx.value] || null
-})
-
-function verticalBarHeight(val: number): string {
-  if (!val || val <= 0) return '10%'
-  return `${Math.max(16, Math.round((val / maxJobTypeValue.value) * 100))}%`
-}
-
-// Regular & Emergency dihilangkan, Maintenance diganti menjadi Service Warranty
-const reportTypeItems = computed(() => {
-  const bt = svc.value?.service_reports?.by_type
-  if (!bt) return []
-  return [
-    { label: 'Repair', value: bt.repair, color: '#2563eb', bg: '#eff6ff' },
-    { label: 'Service Warranty', value: bt.maintenance, color: '#d97706', bg: '#fffbeb' },
-    { label: 'Installation', value: bt.installation, color: '#059669', bg: '#ecfdf5' },
-    { label: 'Meter Reading', value: bt.meter_reading, color: '#0891b2', bg: '#ecfeff' },
-    { label: 'Copier Visit', value: bt.copier, color: '#7c3aed', bg: '#f5f3ff' },
-    { label: 'Delivery', value: bt.delivery, color: '#0d9488', bg: '#f0fdfa' },
-  ]
-})
-
-const srActiveCount = computed(() => {
-  const sr = svc.value?.service_reports
-  if (!sr) return 0
-  return (sr.assigned || 0) + (sr.in_progress || 0)
-})
-
-const srPendingDraftCount = computed(() => {
-  const sr = svc.value?.service_reports
-  if (!sr) return 0
-  return (sr.draft || 0) + (sr.pending || 0)
-})
-
-const SEMI_ARC_LEN = Math.PI * 74
-const reportArcSegments = computed(() => {
-  const sr = svc.value?.service_reports
-  const total = Math.max(1, (sr?.completed || 0) + srActiveCount.value + srPendingDraftCount.value + (sr?.cancelled || 0))
-  const completedLen = ((sr?.completed || 0) / total) * SEMI_ARC_LEN
-  const activeLen = (srActiveCount.value / total) * SEMI_ARC_LEN
-  const pendingLen = (srPendingDraftCount.value / total) * SEMI_ARC_LEN
+  // Fallback before srList resolves
+  const ext = apiSr?.external ?? 0
+  const rawInternal = apiSr?.internal ?? 0
+  const warranty = apiJoMaint
+  const contract = Math.max(0, rawInternal - warranty)
   return {
-    completedDash: `${completedLen} ${SEMI_ARC_LEN * 2}`,
-    activeDash: `${activeLen} ${SEMI_ARC_LEN * 2}`,
-    activeOffset: -completedLen,
-    pendingDash: `${pendingLen} ${SEMI_ARC_LEN * 2}`,
-    pendingOffset: -(completedLen + activeLen),
+    total: contract + ext + warranty,
+    contract,
+    external: ext,
+    warranty,
+    pending: apiSr?.pending ?? 0,
   }
 })
 
-const semiDonutDisplay = computed(() => {
-  const sr = svc.value?.service_reports
-  const total = sr?.total || 0
-  if (activeReportSeg.value === 'completed') {
-    return { pct: pct(sr?.completed || 0, total), label: 'Completed', color: '#047857' }
+// ============================================================================
+// 3. JOB ORDERS CLASSIFICATION, PER-TECHNICIAN MATRIX, & OVER SLA ENGINE
+// ============================================================================
+const JOB_TYPE_META: Record<
+  JobCategoryKey,
+  { label: string; shortLabel: string; color: string; bg: string; border: string; route: string }
+> = {
+  service_contract: {
+    label: 'Service Contract',
+    shortLabel: 'Service Contract',
+    color: '#2563eb',
+    bg: '#eff6ff',
+    border: '#bfdbfe',
+    route: '/customer-service/service-requests?tab=internal',
+  },
+  service_external: {
+    label: 'Service External',
+    shortLabel: 'Service External',
+    color: '#ea580c',
+    bg: '#fff7ed',
+    border: '#fed7aa',
+    route: '/customer-service/service-requests?tab=external',
+  },
+  service_warranty: {
+    label: 'Service Warranty',
+    shortLabel: 'Service Warranty',
+    color: '#d97706',
+    bg: '#fffbeb',
+    border: '#fde68a',
+    route: '/customer-service/service-requests?tab=warranty',
+  },
+  delivery: {
+    label: 'Delivery',
+    shortLabel: 'Delivery',
+    color: '#059669',
+    bg: '#ecfdf5',
+    border: '#a7f3d0',
+    route: '/accounting/delivery-orders',
+  },
+  visit: {
+    label: 'Copier Visit',
+    shortLabel: 'Copier Visit',
+    color: '#7c3aed',
+    bg: '#f5f3ff',
+    border: '#ddd6fe',
+    route: '/customer-service/copier-reports',
+  },
+  survey: {
+    label: 'Survey',
+    shortLabel: 'Survey',
+    color: '#0891b2',
+    bg: '#ecfeff',
+    border: '#a5f3fc',
+    route: '/customer-service/surveys',
+  },
+}
+
+const JOB_TYPE_KEYS: JobCategoryKey[] = [
+  'service_contract',
+  'service_external',
+  'service_warranty',
+  'delivery',
+  'visit',
+  'survey',
+]
+
+function classifyJob(j: any): JobCategoryKey {
+  const jt = String(j?.job_type || '').toLowerCase()
+  if (jt === 'survey' || j?.survey_id || j?.survey) return 'survey'
+  if (jt === 'delivery' || j?.delivery_order_id || j?.delivery_order) return 'delivery'
+  const sr = j?.service_request || (j?.service_request_id ? srById.value.get(String(j.service_request_id)) : null)
+  if (
+    jt === 'maintenance' ||
+    jt === 'maintenance_visit' ||
+    jt === 'warranty' ||
+    String(j?.job_order_no || '').toUpperCase().startsWith('MT-') ||
+    String(j?.instructions || '').includes('Rutin Maintenance') ||
+    isWarrantyRequest(sr)
+  ) {
+    return 'service_warranty'
   }
-  if (activeReportSeg.value === 'active') {
-    return { pct: pct(srActiveCount.value, total), label: 'Active', color: '#1d4ed8' }
+  if (jt === 'visit' || jt === 'meter_reading') return 'visit'
+  if (sr?.is_external || j?.is_external) return 'service_external'
+  return 'service_contract'
+}
+
+function isJobDoneOrCancelled(j: any): boolean {
+  const st = String(j?.status || '').toLowerCase()
+  return st === 'completed' || st === 'done' || st === 'cancelled' || st === 'canceled'
+}
+
+function isJobCompleted(j: any): boolean {
+  const st = String(j?.status || '').toLowerCase()
+  return st === 'completed' || st === 'done'
+}
+
+function getJobScheduledDate(j: any): string {
+  return (
+    j?.scheduled_date ||
+    j?.delivery_order?.delivery_date ||
+    j?.survey?.scheduled_date ||
+    j?.service_report?.service_date ||
+    j?.created_at ||
+    ''
+  )
+}
+
+function getJobSlaHours(j: any): number {
+  const targetStr = getJobScheduledDate(j)
+  if (!targetStr) return 0
+  const targetMs = new Date(targetStr).getTime()
+  if (Number.isNaN(targetMs)) return 0
+  return (Date.now() - targetMs) / (1000 * 60 * 60)
+}
+
+function isOverSlaJob(j: any): boolean {
+  if (!j || isJobDoneOrCancelled(j)) return false
+  return getJobSlaHours(j) > 2
+}
+
+function formatOverdueDuration(hours: number): string {
+  if (hours <= 0) return '-'
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24)
+    const remHours = Math.round(hours % 24)
+    return remHours > 0 ? `Lewat ${days} hari ${remHours} jam` : `Lewat ${days} hari`
   }
-  if (activeReportSeg.value === 'pending') {
-    return { pct: pct(srPendingDraftCount.value, total), label: 'Draft / Pending', color: '#b45309' }
+  return `Lewat ${hours.toFixed(1)} jam`
+}
+
+function findTechById(id: any) {
+  if (!id) return undefined
+  const s = String(id).trim().toLowerCase()
+  return (
+    techList.value.find(
+      (t: any) =>
+        String(t.id || '').trim().toLowerCase() === s ||
+        String(t.user_id || '').trim().toLowerCase() === s,
+    ) || masterStore.findTechnician(id)
+  )
+}
+
+function resolveJobCustomerName(j: any): string {
+  const sr = j?.service_request || (j?.service_request_id ? srById.value.get(String(j.service_request_id)) : null)
+  const doObj = j?.delivery_order
+  const surv = j?.survey
+  const srpt = j?.service_report
+  const direct =
+    sr?.customer?.company_name ||
+    sr?.customer?.name ||
+    doObj?.customer?.company_name ||
+    doObj?.customer?.name ||
+    surv?.customer?.company_name ||
+    surv?.customer?.name ||
+    srpt?.customer?.company_name ||
+    srpt?.customer?.name ||
+    j?.customer?.company_name ||
+    j?.customer?.name ||
+    j?.customer_name ||
+    doObj?.customer_name ||
+    doObj?.recipient_name
+  if (direct && direct !== '-') return direct
+
+  const cid =
+    j?.customer_id ||
+    sr?.customer_id ||
+    doObj?.customer_id ||
+    surv?.customer_id ||
+    srpt?.customer_id
+  if (cid) {
+    const c = masterStore.findCustomer(cid)
+    if (c) return c.company_name || c.name || '-'
   }
-  return { pct: serviceCompletionRate.value, label: 'Completed', color: '#0f172a' }
+  return '-'
+}
+
+function resolveJobRefNo(j: any): string {
+  const sr = j?.service_request || (j?.service_request_id ? srById.value.get(String(j.service_request_id)) : null)
+  return (
+    j?.job_order_no ||
+    j?.delivery_order?.do_number ||
+    sr?.request_no ||
+    j?.survey?.survey_no ||
+    j?.service_report?.report_no ||
+    `JO-${String(j?.id || '').slice(0, 6)}`
+  )
+}
+
+function resolveJobProblem(j: any): string {
+  const sr = j?.service_request || (j?.service_request_id ? srById.value.get(String(j.service_request_id)) : null)
+  const raw =
+    sr?.problem_description ||
+    j?.instructions ||
+    j?.delivery_order?.notes ||
+    j?.survey?.remarks ||
+    j?.service_report?.machine_problem ||
+    ''
+  return String(raw).replace('[MAINTENANCE_VISIT]', '').trim() || '-'
+}
+
+const enrichedJobs = computed(() => {
+  return jobList.value.map((j: any) => {
+    const category = classifyJob(j)
+    const slaHours = getJobSlaHours(j)
+    const overSla = isOverSlaJob(j)
+    const completed = isJobCompleted(j)
+    const active = !isJobDoneOrCancelled(j)
+    const team = getAssignedTeamDisplay(j, findTechById)
+    const hasTech = Boolean(j.technician_id || team.leadName || team.memberNames.length > 0)
+    const techLabel = team.leadName
+      ? team.memberNames.length > 0
+        ? `${team.leadName} (+${team.memberNames.length})`
+        : team.leadName
+      : 'Belum Ditugaskan'
+
+    return {
+      raw: j,
+      id: j.id,
+      refNo: resolveJobRefNo(j),
+      category,
+      typeMeta: JOB_TYPE_META[category],
+      customerName: resolveJobCustomerName(j),
+      problem: resolveJobProblem(j),
+      status: String(j.status || 'pending').toLowerCase(),
+      scheduledAt: getJobScheduledDate(j),
+      slaHours,
+      overSla,
+      overdueLabel: overSla ? formatOverdueDuration(slaHours) : '',
+      completed,
+      active,
+      hasTech,
+      techLabel,
+    }
+  })
 })
 
-const moduleOverviewRows = computed(() => {
-  const p = md.value?.products
-  const t = md.value?.technicians
-  const c = md.value?.contracts
-  const w = md.value?.warranties
-  const s = svc.value
-  const doDone = (s?.delivery_orders.delivered || 0) + (s?.delivery_orders.completed || 0)
+const jobsOverview = computed(() => {
+  const apiJo = stats.value?.service?.job_orders
+  if (enrichedJobs.value.length > 0) {
+    let active = 0
+    let inProgress = 0
+    let scheduled = 0
+    let completed = 0
+    let unassigned = 0
+    let overSla = 0
+    const byType: Record<JobCategoryKey, number> = {
+      service_contract: 0,
+      service_external: 0,
+      service_warranty: 0,
+      delivery: 0,
+      visit: 0,
+      survey: 0,
+    }
 
-  return [
-    {
-      name: 'Consumable / Sparepart',
-      tab: 'sales_rental',
-      detail: `In Stock: ${p?.in_stock ?? 0} · Low/Habis: ${p?.low_or_out_of_stock ?? 0}`,
-      rate: pct(p?.in_stock || 0, p?.total || 0),
-      rateLabel: 'In Stock',
-      total: p?.total ?? 0,
-      color: '#2563eb',
-      bg: '#dbeafe',
-      icon: 'box',
-      route: '/master/products',
+    for (const item of enrichedJobs.value) {
+      byType[item.category]++
+      if (item.completed) completed++
+      if (item.active) {
+        active++
+        if (item.status === 'in_progress') inProgress++
+        else scheduled++
+        if (!item.hasTech) unassigned++
+      }
+      if (item.overSla) overSla++
+    }
+
+    return {
+      total: enrichedJobs.value.length,
+      active,
+      inProgress,
+      scheduled,
+      completed,
+      unassigned,
+      overSla,
+      byType,
+    }
+  }
+
+  return {
+    total: apiJo?.total ?? 0,
+    active: (apiJo?.in_progress ?? 0) + (apiJo?.scheduled ?? 0),
+    inProgress: apiJo?.in_progress ?? 0,
+    scheduled: apiJo?.scheduled ?? 0,
+    completed: apiJo?.completed ?? 0,
+    unassigned: apiJo?.unassigned ?? 0,
+    overSla: apiJo?.sla_breached ?? 0,
+    byType: {
+      service_contract: apiJo?.by_type?.service ?? 0,
+      service_external: 0,
+      service_warranty: apiJo?.by_type?.maintenance ?? 0,
+      delivery: apiJo?.by_type?.delivery ?? 0,
+      visit: apiJo?.by_type?.visit ?? 0,
+      survey: apiJo?.by_type?.survey ?? 0,
     },
-    {
-      name: 'Contract & Items',
-      tab: 'sales_rental',
-      detail: `Active: ${c?.active ?? 0} · Expired: ${c?.expired ?? 0}`,
-      rate: pct(c?.active || 0, c?.total || 0),
-      rateLabel: 'Active',
-      total: c?.total ?? 0,
-      color: '#7c3aed',
-      bg: '#ede9fe',
-      icon: 'clipboard',
-      route: '/customer-service/contract-items',
-    },
-    {
-      name: 'Rentals',
-      tab: 'sales_rental',
-      detail: `Active: ${s?.rentals.active ?? 0} · Completed: ${s?.rentals.completed ?? 0}`,
-      rate: pct(s?.rentals.active || 0, s?.rentals.total || 0),
-      rateLabel: 'Active',
-      total: s?.rentals.total ?? 0,
-      color: '#0891b2',
-      bg: '#cffafe',
-      icon: 'layers',
-      route: '/customer-service/rentals',
-    },
-    {
-      name: 'Warranties',
-      tab: 'sales_rental',
-      detail: `Active: ${w?.active ?? 0} · Claimed: ${w?.claimed ?? 0}`,
-      rate: pct(w?.active || 0, w?.total || 0),
-      rateLabel: 'Active',
-      total: w?.total ?? 0,
-      color: '#059669',
-      bg: '#d1fae5',
-      icon: 'shield',
-      route: '/master/warranties',
-    },
-    {
-      name: 'Delivery Orders',
-      tab: 'services',
-      detail: `Pending: ${s?.delivery_orders.pending ?? 0} · Delivered: ${doDone}`,
-      rate: pct(doDone, s?.delivery_orders.total || 0),
-      rateLabel: 'Delivered',
-      total: s?.delivery_orders.total ?? 0,
-      color: '#0d9488',
-      bg: '#ccfbf1',
-      icon: 'truck',
-      route: '/accounting/delivery-orders',
-    },
-    {
-      name: 'Survey',
-      tab: 'services',
-      detail: `Pending: ${s?.surveys.pending ?? 0} · Completed: ${s?.surveys.completed ?? 0}`,
-      rate: pct(s?.surveys.completed || 0, s?.surveys.total || 0),
-      rateLabel: 'Completed',
-      total: s?.surveys.total ?? 0,
-      color: '#0284c7',
-      bg: '#e0f2fe',
-      icon: 'pin',
-      route: '/customer-service/surveys',
-    },
-    {
-      name: 'Sparepart Requests',
-      tab: 'services',
-      detail: `Pending: ${s?.sparepart_requests.pending ?? 0} · Completed: ${s?.sparepart_requests.completed ?? 0}`,
-      rate: pct(s?.sparepart_requests.completed || 0, s?.sparepart_requests.total || 0),
-      rateLabel: 'Completed',
-      total: s?.sparepart_requests.total ?? 0,
-      color: '#d97706',
-      bg: '#fef3c7',
-      icon: 'tool',
-      route: '/customer-service/sparepart-request',
-    },
-    {
-      name: 'Warranty Claims',
-      tab: 'services',
-      detail: `Pending: ${s?.warranty_claims.pending ?? 0} · Completed: ${s?.warranty_claims.completed ?? 0}`,
-      rate: pct(s?.warranty_claims.completed || 0, s?.warranty_claims.total || 0),
-      rateLabel: 'Completed',
-      total: s?.warranty_claims.total ?? 0,
-      color: '#e11d48',
-      bg: '#ffe4e6',
-      icon: 'alert',
-      route: '/customer-service/warranty-claims',
-    },
-    {
-      name: 'Technicians',
-      tab: 'master',
-      detail: `Available: ${t?.available ?? 0} · Inactive: ${t?.inactive ?? 0}`,
-      rate: pct(t?.available || 0, t?.total || 0),
-      rateLabel: 'Available',
-      total: t?.total ?? 0,
-      color: '#16a34a',
-      bg: '#dcfce7',
-      icon: 'users',
-      route: '/master/technicians',
-    },
-  ]
+  }
 })
 
-const filteredModuleRows = computed(() => {
-  if (moduleGroupTab.value === 'all') return moduleOverviewRows.value
-  return moduleOverviewRows.value.filter((r) => r.tab === moduleGroupTab.value)
+const jobTypeDistributionBars = computed(() => {
+  const bt = jobsOverview.value.byType
+  return JOB_TYPE_KEYS.map((key) => ({
+    key,
+    ...JOB_TYPE_META[key],
+    value: bt[key] || 0,
+  }))
 })
+
+const maxJobTypeBar = computed(() =>
+  Math.max(1, ...jobTypeDistributionBars.value.map((b) => b.value)),
+)
+
+function barHeightPct(val: number): string {
+  if (!val || val <= 0) return '10%'
+  return `${Math.max(16, Math.round((val / maxJobTypeBar.value) * 100))}%`
+}
+
+// Per-Technician Breakdown Row
+const technicianRows = computed(() => {
+  return techList.value
+    .map((tech: any) => {
+      const tid = String(tech.id)
+      const myJobs = enrichedJobs.value.filter((item) => isTechnicianAssignedToJob(item.raw, tid))
+      const counts: Record<JobCategoryKey, number> = {
+        service_contract: 0,
+        service_external: 0,
+        service_warranty: 0,
+        delivery: 0,
+        visit: 0,
+        survey: 0,
+      }
+      let activeCount = 0
+      let completedCount = 0
+      let overSlaCount = 0
+
+      for (const j of myJobs) {
+        counts[j.category]++
+        if (j.active) activeCount++
+        if (j.completed) completedCount++
+        if (j.overSla) overSlaCount++
+      }
+
+      const rawStatus = String(tech.status || 'available').toLowerCase()
+      return {
+        id: tid,
+        name: tech.user?.name || tech.name || 'Teknisi',
+        code: tech.employee_code || '',
+        isAvailable: rawStatus === 'available',
+        totalJobs: myJobs.length,
+        activeCount,
+        completedCount,
+        overSlaCount,
+        counts,
+      }
+    })
+    .sort((a, b) => b.overSlaCount - a.overSlaCount || b.activeCount - a.activeCount || b.totalJobs - a.totalJobs)
+})
+
+const techniciansSummary = computed(() => {
+  const apiTech = stats.value?.master_data?.technicians
+  const total = techList.value.length > 0 ? techList.value.length : (apiTech?.total ?? 0)
+  const available =
+    techList.value.length > 0
+      ? technicianRows.value.filter((t) => t.isAvailable).length
+      : (apiTech?.available ?? 0)
+  const workingCount = technicianRows.value.filter((t) => t.activeCount > 0).length
+  const inactive = Math.max(0, total - available)
+  return { total, available, workingCount, inactive }
+})
+
+// Over SLA Jobs List & Interactive Modal Filtering
+const allOverSlaJobs = computed(() =>
+  enrichedJobs.value
+    .filter((j) => j.overSla)
+    .sort((a, b) => b.slaHours - a.slaHours),
+)
+
+const filteredOverSlaJobs = computed(() => {
+  return allOverSlaJobs.value.filter((j) => {
+    if (overSlaTypeFilter.value !== 'all' && j.category !== overSlaTypeFilter.value) {
+      return false
+    }
+    if (overSlaTechFilter.value === 'unassigned') {
+      return !j.hasTech
+    }
+    if (overSlaTechFilter.value !== 'all') {
+      return isTechnicianAssignedToJob(j.raw, overSlaTechFilter.value)
+    }
+    return true
+  })
+})
+
+function openOverSlaDetail(techId = 'all', typeKey: 'all' | JobCategoryKey = 'all') {
+  overSlaTechFilter.value = techId
+  overSlaTypeFilter.value = typeKey
+  showOverSlaModal.value = true
+}
+
+function formatDateTimeShort(val: string): string {
+  if (!val) return '-'
+  const d = new Date(val)
+  if (Number.isNaN(d.getTime())) return '-'
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
 
 const formattedGeneratedAt = computed(() => {
   if (!stats.value?.generated_at) return ''
@@ -404,12 +721,12 @@ const formattedGeneratedAt = computed(() => {
 
 <template>
   <div class="sa-dashboard">
-    <!-- Compact High-Contrast Header -->
+    <!-- Header -->
     <div class="sa-header">
-      <div class="sa-header-left">
+      <div>
         <h1 class="sa-title">Superadmin Dashboard</h1>
         <p class="sa-subtitle">
-          Ringkasan utama Sales, Rental &amp; Contracts, serta operasional Services.
+          Ringkasan Products, Services, Teknisi &amp; beban kerja per tipe, serta pemantauan Job Over SLA.
         </p>
       </div>
       <div class="sa-header-actions">
@@ -421,7 +738,7 @@ const formattedGeneratedAt = computed(() => {
           type="button"
           class="sa-refresh-btn"
           :disabled="isRefreshing"
-          @click="fetchStats(true)"
+          @click="fetchAllDashboardData(true)"
         >
           <svg
             :class="{ 'spin-anim': isRefreshing }"
@@ -444,44 +761,15 @@ const formattedGeneratedAt = computed(() => {
 
     <div v-if="errorMessage" class="sa-error-banner">
       <span>{{ errorMessage }}</span>
-      <button type="button" class="sa-refresh-btn" @click="fetchStats(false)">Coba Lagi</button>
+      <button type="button" class="sa-refresh-btn" @click="fetchAllDashboardData(false)">Coba Lagi</button>
     </div>
 
     <DashboardSkeleton v-else-if="isLoading && !stats" />
 
     <template v-else-if="stats">
-      <!-- ROW 1: 4 Vivid, High-Contrast KPI Cards -->
+      <!-- ROW 1: 4 Fokus Utama (Products, Services, Technicians, Job Dikerjakan & Over SLA) -->
       <div class="kpi-grid">
-        <!-- 1. Customers (Blue) -->
-        <div
-          class="sa-card kpi-card theme-blue clickable"
-          @mouseenter="warm('/master/customers')"
-          @click="go('/master/customers')"
-        >
-          <div class="kpi-top">
-            <div class="kpi-label-wrap">
-              <span class="kpi-icon icon-blue">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4M9 9v.01M9 12v.01M9 15v.01M9 18v.01" />
-                </svg>
-              </span>
-              <span class="kpi-label">Customers</span>
-            </div>
-            <span class="kpi-open-chip">Buka ↗</span>
-          </div>
-          <div class="kpi-main">
-            <span class="kpi-value">{{ (md?.customers.total ?? 0).toLocaleString('id-ID') }}</span>
-            <span class="kpi-badge badge-blue">
-              {{ pct(md?.customers.corporate || 0, md?.customers.total || 0) }}% Corporate
-            </span>
-          </div>
-          <div class="kpi-chips-row">
-            <span class="sub-chip chip-blue">Corporate: <strong>{{ md?.customers.corporate ?? 0 }}</strong></span>
-            <span class="sub-chip chip-slate">Government: <strong>{{ md?.customers.government ?? 0 }}</strong></span>
-          </div>
-        </div>
-
-        <!-- 2. Products (Emerald) -->
+        <!-- 1. Products -->
         <div
           class="sa-card kpi-card theme-emerald clickable"
           @mouseenter="warm('/master/units')"
@@ -494,32 +782,30 @@ const formattedGeneratedAt = computed(() => {
                   <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z" />
                 </svg>
               </span>
-              <span class="kpi-label">Products</span>
+              <span class="kpi-label">Total Products</span>
             </div>
             <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
-            <span class="kpi-value">{{ (md?.units.total ?? 0).toLocaleString('id-ID') }}</span>
-            <span class="kpi-badge badge-emerald">
-              {{ pct(md?.units.available || 0, md?.units.total || 0) }}% Available
-            </span>
+            <span class="kpi-value">{{ unitsSummary.total.toLocaleString('id-ID') }}</span>
+            <span class="kpi-badge badge-emerald">{{ unitsSummary.availablePct }}% Available</span>
           </div>
           <div class="kpi-chips-row">
-            <span class="sub-chip chip-emerald">Available: <strong>{{ md?.units.available ?? 0 }}</strong></span>
-            <span class="sub-chip chip-blue">Sold: <strong>{{ md?.units.sold ?? 0 }}</strong></span>
-            <span class="sub-chip chip-violet">Rented: <strong>{{ md?.units.rented ?? 0 }}</strong></span>
+            <span class="sub-chip chip-blue">Installed: <strong>{{ unitsSummary.installed }}</strong></span>
+            <span class="sub-chip chip-violet">Rented: <strong>{{ unitsSummary.rented }}</strong></span>
+            <span class="sub-chip chip-emerald">Available: <strong>{{ unitsSummary.available }}</strong></span>
           </div>
         </div>
 
-        <!-- 3. Services (Amber) -->
+        <!-- 2. Services -->
         <div
-          class="sa-card kpi-card theme-amber clickable"
+          class="sa-card kpi-card theme-blue clickable"
           @mouseenter="warm('/customer-service/service-requests')"
           @click="go('/customer-service/service-requests')"
         >
           <div class="kpi-top">
             <div class="kpi-label-wrap">
-              <span class="kpi-icon icon-amber">
+              <span class="kpi-icon icon-blue">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="10" />
                   <line x1="12" y1="8" x2="12" y2="12" />
@@ -531,418 +817,532 @@ const formattedGeneratedAt = computed(() => {
             <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
-            <span class="kpi-value">{{ (svc?.service_requests.total ?? 0).toLocaleString('id-ID') }}</span>
+            <span class="kpi-value">{{ servicesSummary.total.toLocaleString('id-ID') }}</span>
             <span
               class="kpi-badge"
-              :class="(svc?.service_requests.pending || 0) > 0 ? 'badge-amber' : 'badge-emerald'"
+              :class="servicesSummary.pending > 0 ? 'badge-amber' : 'badge-emerald'"
             >
-              {{ svc?.service_requests.pending ?? 0 }} Pending
+              {{ servicesSummary.pending }} Pending
             </span>
           </div>
           <div class="kpi-chips-row">
-            <span class="sub-chip chip-blue">In Progress: <strong>{{ svc?.service_requests.in_progress ?? 0 }}</strong></span>
-            <span class="sub-chip chip-emerald">Completed: <strong>{{ svc?.service_requests.completed ?? 0 }}</strong></span>
-            <span class="sub-chip chip-amber">External: <strong>{{ svc?.service_requests.external ?? 0 }}</strong></span>
+            <span class="sub-chip chip-blue">Service Contract: <strong>{{ servicesSummary.contract }}</strong></span>
+            <span class="sub-chip chip-orange">Service External: <strong>{{ servicesSummary.external }}</strong></span>
+            <span class="sub-chip chip-amber">Service Warranty: <strong>{{ servicesSummary.warranty }}</strong></span>
           </div>
         </div>
 
-        <!-- 4. Job Orders (Violet / Rose SLA Alert) -->
+        <!-- 3. Technicians -->
         <div
-          class="sa-card kpi-card theme-violet clickable"
-          @mouseenter="warm('/customer-service/job-orders')"
-          @click="go('/customer-service/job-orders')"
+          class="sa-card kpi-card theme-cyan clickable"
+          @mouseenter="warm('/master/technicians')"
+          @click="go('/master/technicians')"
         >
           <div class="kpi-top">
             <div class="kpi-label-wrap">
-              <span class="kpi-icon icon-violet">
+              <span class="kpi-icon icon-cyan">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                 </svg>
               </span>
-              <span class="kpi-label">Job Orders</span>
+              <span class="kpi-label">Jumlah Teknisi</span>
             </div>
             <span class="kpi-open-chip">Buka ↗</span>
           </div>
           <div class="kpi-main">
-            <span class="kpi-value">{{ (svc?.job_orders.total ?? 0).toLocaleString('id-ID') }}</span>
-            <span
-              v-if="(svc?.job_orders.sla_breached || 0) > 0"
-              class="kpi-badge badge-rose"
-            >
-              ⚠ {{ svc?.job_orders.sla_breached }} Over SLA
-            </span>
-            <span v-else class="kpi-badge badge-emerald">
-              {{ joCompletionRate }}% Completed
-            </span>
+            <span class="kpi-value">{{ techniciansSummary.total.toLocaleString('id-ID') }}</span>
+            <span class="kpi-badge badge-cyan">{{ techniciansSummary.workingCount }} Aktif Bertugas</span>
           </div>
           <div class="kpi-chips-row">
-            <span class="sub-chip chip-rose">Unassigned: <strong>{{ svc?.job_orders.unassigned ?? 0 }}</strong></span>
-            <span class="sub-chip chip-violet">Scheduled: <strong>{{ svc?.job_orders.scheduled ?? 0 }}</strong></span>
-            <span class="sub-chip chip-emerald">Completed: <strong>{{ svc?.job_orders.completed ?? 0 }}</strong></span>
+            <span class="sub-chip chip-emerald">Available: <strong>{{ techniciansSummary.available }}</strong></span>
+            <span class="sub-chip chip-blue">Pegang Job: <strong>{{ techniciansSummary.workingCount }}</strong></span>
+            <span class="sub-chip chip-slate">Inactive: <strong>{{ techniciansSummary.inactive }}</strong></span>
+          </div>
+        </div>
+
+        <!-- 4. Job Dikerjakan & Over SLA (Klik Over SLA untuk lihat daftar job!) -->
+        <div
+          class="sa-card kpi-card"
+          :class="jobsOverview.overSla > 0 ? 'theme-rose' : 'theme-violet'"
+        >
+          <div class="kpi-top">
+            <div class="kpi-label-wrap">
+              <span class="kpi-icon" :class="jobsOverview.overSla > 0 ? 'icon-rose' : 'icon-violet'">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                </svg>
+              </span>
+              <span class="kpi-label">Job Orders &amp; SLA</span>
+            </div>
+            <button
+              type="button"
+              class="kpi-open-chip btn-chip"
+              @mouseenter="warm('/customer-service/job-orders')"
+              @click="go('/customer-service/job-orders')"
+            >
+              Semua Job ↗
+            </button>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">{{ jobsOverview.total.toLocaleString('id-ID') }}</span>
+            <button
+              type="button"
+              class="sla-trigger-btn"
+              :class="jobsOverview.overSla > 0 ? 'is-danger' : 'is-safe'"
+              @click="openOverSlaDetail('all', 'all')"
+            >
+              <template v-if="jobsOverview.overSla > 0">
+                ⚠ {{ jobsOverview.overSla }} Over SLA · Klik Lihat
+              </template>
+              <template v-else>
+                ✓ 0 Over SLA
+              </template>
+            </button>
+          </div>
+          <div class="kpi-chips-row">
+            <span class="sub-chip chip-blue">Dikerjakan (Aktif): <strong>{{ jobsOverview.active }}</strong></span>
+            <span class="sub-chip chip-emerald">Selesai: <strong>{{ jobsOverview.completed }}</strong></span>
+            <span v-if="jobsOverview.unassigned > 0" class="sub-chip chip-rose">
+              Belum Assign: <strong>{{ jobsOverview.unassigned }}</strong>
+            </span>
           </div>
         </div>
       </div>
 
-      <!-- ROW 2: 3-Column Compact Interactive Analytics -->
-      <div class="analytics-grid-3">
-        <!-- Col 1: Interactive Monthly Service Overview -->
+      <!-- ROW 2: Rincian Visual Products + Services (Kiri) & Distribusi Job per Tipe + Ringkasan SLA (Kanan) -->
+      <div class="mid-grid-2">
+        <!-- Left Panel: Products & Pembagian Services -->
         <div class="sa-card panel-card">
-          <div class="panel-head">
+          <div class="split-block">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <span class="panel-icon icon-emerald">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                    <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z" />
+                  </svg>
+                </span>
+                <h2 class="panel-title">Status Products ({{ unitsSummary.total }})</h2>
+              </div>
+              <button type="button" class="link-pill" @click="go('/master/units')">Kelola Products ↗</button>
+            </div>
+
+            <div class="three-stat-cards">
+              <div class="stat-box box-blue" @click="go('/master/units')">
+                <div class="stat-box-top">
+                  <span class="stat-box-lbl">Installed</span>
+                  <span class="stat-box-pct">{{ unitsSummary.installedPct }}%</span>
+                </div>
+                <strong class="stat-box-num">{{ unitsSummary.installed }}</strong>
+                <div class="stat-bar-track">
+                  <div class="stat-bar-fill" :style="{ width: `${unitsSummary.installedPct}%`, background: '#2563eb' }" />
+                </div>
+              </div>
+
+              <div class="stat-box box-violet" @click="go('/master/units')">
+                <div class="stat-box-top">
+                  <span class="stat-box-lbl">Rented</span>
+                  <span class="stat-box-pct">{{ unitsSummary.rentedPct }}%</span>
+                </div>
+                <strong class="stat-box-num">{{ unitsSummary.rented }}</strong>
+                <div class="stat-bar-track">
+                  <div class="stat-bar-fill" :style="{ width: `${unitsSummary.rentedPct}%`, background: '#7c3aed' }" />
+                </div>
+              </div>
+
+              <div class="stat-box box-emerald" @click="go('/master/units')">
+                <div class="stat-box-top">
+                  <span class="stat-box-lbl">Available</span>
+                  <span class="stat-box-pct">{{ unitsSummary.availablePct }}%</span>
+                </div>
+                <strong class="stat-box-num">{{ unitsSummary.available }}</strong>
+                <div class="stat-bar-track">
+                  <div class="stat-bar-fill" :style="{ width: `${unitsSummary.availablePct}%`, background: '#059669' }" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-divider" />
+
+          <div class="split-block">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <span class="panel-icon icon-blue">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                </span>
+                <h2 class="panel-title">Pembagian Services ({{ servicesSummary.total }})</h2>
+              </div>
+              <button type="button" class="link-pill" @click="go('/customer-service/service-requests')">Buka Services ↗</button>
+            </div>
+
+            <div class="three-stat-cards">
+              <button
+                type="button"
+                class="stat-box box-blue btn-reset"
+                @click="go('/customer-service/service-requests?tab=internal')"
+              >
+                <div class="stat-box-top">
+                  <span class="stat-box-lbl">Service Contract</span>
+                  <span class="stat-box-pct">{{ pct(servicesSummary.contract, servicesSummary.total) }}%</span>
+                </div>
+                <strong class="stat-box-num">{{ servicesSummary.contract }}</strong>
+                <span class="stat-box-sub">Buka Tab Contract ↗</span>
+              </button>
+
+              <button
+                type="button"
+                class="stat-box box-orange btn-reset"
+                @click="go('/customer-service/service-requests?tab=external')"
+              >
+                <div class="stat-box-top">
+                  <span class="stat-box-lbl">Service External</span>
+                  <span class="stat-box-pct">{{ pct(servicesSummary.external, servicesSummary.total) }}%</span>
+                </div>
+                <strong class="stat-box-num">{{ servicesSummary.external }}</strong>
+                <span class="stat-box-sub">Buka Tab External ↗</span>
+              </button>
+
+              <button
+                type="button"
+                class="stat-box box-amber btn-reset"
+                @click="go('/customer-service/service-requests?tab=warranty')"
+              >
+                <div class="stat-box-top">
+                  <span class="stat-box-lbl">Service Warranty</span>
+                  <span class="stat-box-pct">{{ pct(servicesSummary.warranty, servicesSummary.total) }}%</span>
+                </div>
+                <strong class="stat-box-num">{{ servicesSummary.warranty }}</strong>
+                <span class="stat-box-sub">Buka Service Warranty ↗</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Panel: Job yang Dikerjakan & Grafik Tipe Job + Klik Over SLA -->
+        <div class="sa-card panel-card">
+          <div class="panel-head wrap-head">
             <div class="panel-title-wrap">
-              <span class="panel-icon icon-blue">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <span class="panel-icon icon-violet">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
                   <line x1="18" y1="20" x2="18" y2="10" />
                   <line x1="12" y1="20" x2="12" y2="4" />
                   <line x1="6" y1="20" x2="6" y2="14" />
                 </svg>
               </span>
-              <h2 class="panel-title">Monthly Service Overview</h2>
+              <h2 class="panel-title">Job yang Dikerjakan Sesuai Tipe ({{ jobsOverview.total }})</h2>
             </div>
-            <span class="panel-pill">6 Bulan Terakhir</span>
-          </div>
 
-          <div v-if="selectedMonthData" class="month-inspector">
-            <div class="month-inspector-title">
-              Bulan <strong>{{ selectedMonthData.label }}</strong>:
-            </div>
-            <div class="month-inspector-stats">
-              <span class="mi-chip mi-indigo">
-                Services: <strong>{{ selectedMonthData.service_requests }}</strong>
-              </span>
-              <span class="mi-chip mi-sky">
-                Job Orders: <strong>{{ selectedMonthData.job_orders }}</strong>
-              </span>
-              <span class="mi-chip mi-emerald">
-                Completed: <strong>{{ selectedMonthData.completed_reports }}</strong>
-              </span>
-            </div>
-          </div>
-
-          <div class="stacked-chart">
             <button
-              v-for="(m, idx) in trendItems"
-              :key="m.month"
               type="button"
-              class="stacked-col"
-              :class="{ 'is-selected': idx === selectedMonthIdx }"
-              @mouseenter="selectedMonthIdx = idx"
-              @click="selectedMonthIdx = idx"
+              class="sla-header-btn"
+              :class="{ 'has-breach': jobsOverview.overSla > 0 }"
+              @click="openOverSlaDetail('all', 'all')"
             >
-              <span class="stacked-total">{{ monthTotalForFilter(m) }}</span>
-              <div class="stacked-bars-wrap">
-                <div
-                  v-if="(activeTrendSeries === 'all' || activeTrendSeries === 'completed') && m.completed_reports > 0"
-                  class="stack-seg seg-emerald"
-                  :style="{ height: stackSegmentHeight(m.completed_reports) }"
-                />
-                <div
-                  v-if="(activeTrendSeries === 'all' || activeTrendSeries === 'jo') && m.job_orders > 0"
-                  class="stack-seg seg-sky"
-                  :style="{ height: stackSegmentHeight(m.job_orders) }"
-                />
-                <div
-                  v-if="(activeTrendSeries === 'all' || activeTrendSeries === 'sr') && m.service_requests > 0"
-                  class="stack-seg seg-indigo"
-                  :style="{ height: stackSegmentHeight(m.service_requests) }"
-                />
-                <div
-                  v-if="monthTotalForFilter(m) === 0"
-                  class="stack-seg seg-empty"
-                />
-              </div>
-              <span class="stacked-month">{{ m.label.split(' ')[0] }}</span>
+              <span>⚠ Over SLA: <strong>{{ jobsOverview.overSla }} Job</strong></span>
+              <span class="sla-header-cta">Lihat Daftar →</span>
             </button>
           </div>
 
-          <div class="chart-legend">
-            <button
-              type="button"
-              class="legend-btn"
-              :class="{ active: activeTrendSeries === 'sr', dimmed: activeTrendSeries !== 'all' && activeTrendSeries !== 'sr' }"
-              @click="toggleTrendSeries('sr')"
-            >
-              <i class="legend-dot" style="background: #4f46e5" />
-              Services
-            </button>
-            <button
-              type="button"
-              class="legend-btn"
-              :class="{ active: activeTrendSeries === 'jo', dimmed: activeTrendSeries !== 'all' && activeTrendSeries !== 'jo' }"
-              @click="toggleTrendSeries('jo')"
-            >
-              <i class="legend-dot" style="background: #0284c7" />
-              Job Orders
-            </button>
-            <button
-              type="button"
-              class="legend-btn"
-              :class="{ active: activeTrendSeries === 'completed', dimmed: activeTrendSeries !== 'all' && activeTrendSeries !== 'completed' }"
-              @click="toggleTrendSeries('completed')"
-            >
-              <i class="legend-dot" style="background: #059669" />
-              Service Reports Completed
-            </button>
-          </div>
-        </div>
-
-        <!-- Col 2: Vivid Multi-Color Job Orders Distribution -->
-        <div class="sa-card panel-card">
-          <div class="panel-head">
-            <div class="panel-title-wrap">
-              <span class="panel-icon icon-violet">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                  <rect x="8" y="2" width="8" height="4" rx="1" />
-                </svg>
-              </span>
-              <h2 class="panel-title">Job Orders Distribution</h2>
+          <!-- 3 Angka Status Pengerjaan -->
+          <div class="job-progress-strip">
+            <div class="jps-item jps-active">
+              <span class="jps-lbl">Sedang Dikerjakan (Aktif)</span>
+              <strong class="jps-val">{{ jobsOverview.active }}</strong>
+              <span class="jps-note">In Progress: {{ jobsOverview.inProgress }} · Terjadwal: {{ jobsOverview.scheduled }}</span>
             </div>
-            <span class="panel-pill pill-emerald">{{ joCompletionRate }}% Completed</span>
-          </div>
-
-          <div class="job-bar-callout">
-            <template v-if="activeJobBar">
-              <span class="jbc-dot" :style="{ background: activeJobBar.color }" />
-              <strong>{{ activeJobBar.label }}: {{ activeJobBar.value }} Job Orders</strong>
-              <span class="jbc-pct">({{ pct(activeJobBar.value, svc?.job_orders.total || 0) }}% dari total)</span>
-              <span class="jbc-hint">— Klik untuk buka</span>
-            </template>
-            <template v-else>
-              <span>Total <strong>{{ svc?.job_orders.total ?? 0 }}</strong> Job Orders</span>
-              <span class="jbc-pct">· In Progress <strong>{{ svc?.job_orders.in_progress ?? 0 }}</strong> · Scheduled <strong>{{ svc?.job_orders.scheduled ?? 0 }}</strong></span>
-            </template>
-          </div>
-
-          <div class="vbar-chart">
+            <div class="jps-item jps-done">
+              <span class="jps-lbl">Selesai Dikerjakan</span>
+              <strong class="jps-val">{{ jobsOverview.completed }}</strong>
+              <span class="jps-note">{{ pct(jobsOverview.completed, jobsOverview.total) }}% dari total job</span>
+            </div>
             <button
-              v-for="(jb, idx) in jobTypeBars"
-              :key="jb.label"
+              type="button"
+              class="jps-item jps-sla btn-reset"
+              @click="openOverSlaDetail('all', 'all')"
+            >
+              <span class="jps-lbl">Melewati Batas SLA</span>
+              <strong class="jps-val">{{ jobsOverview.overSla }}</strong>
+              <span class="jps-note jps-cta-link">Klik untuk lihat job Over SLA ↗</span>
+            </button>
+          </div>
+
+          <!-- Grafik 6 Tipe Job Berwarna Jelas -->
+          <div class="vbar-chart-6">
+            <button
+              v-for="bar in jobTypeDistributionBars"
+              :key="bar.key"
               type="button"
               class="vbar-col"
-              :class="{ 'is-focused': activeJobBarIdx === idx }"
-              @mouseenter="activeJobBarIdx = idx; warm(jb.route)"
-              @mouseleave="activeJobBarIdx = null"
-              @click="go(jb.route)"
+              :class="{ 'is-focused': activeJobTypeHover === bar.key }"
+              @mouseenter="activeJobTypeHover = bar.key; warm(bar.route)"
+              @mouseleave="activeJobTypeHover = null"
+              @click="go(bar.route)"
             >
-              <span class="vbar-count" :style="{ background: jb.softBg, color: jb.text }">
-                {{ jb.value }}
+              <span class="vbar-count" :style="{ background: bar.bg, color: bar.color, borderColor: bar.border }">
+                {{ bar.value }}
               </span>
               <div class="vbar-track">
                 <div
                   class="vbar-fill"
-                  :style="{ height: verticalBarHeight(jb.value), background: jb.color }"
+                  :style="{ height: barHeightPct(bar.value), background: bar.color }"
                 />
               </div>
-              <span class="vbar-label">{{ jb.label }}</span>
+              <span class="vbar-label">{{ bar.shortLabel }}</span>
             </button>
-          </div>
-        </div>
-
-        <!-- Col 3: Service Reports Semi-Donut + Colored Type Chips -->
-        <div
-          class="sa-card panel-card clickable"
-          @mouseenter="warm('/customer-service/service-reports')"
-          @click="go('/customer-service/service-reports')"
-        >
-          <div class="panel-head">
-            <div class="panel-title-wrap">
-              <span class="panel-icon icon-emerald">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="16" y1="13" x2="8" y2="13" />
-                  <line x1="16" y1="17" x2="8" y2="17" />
-                </svg>
-              </span>
-              <h2 class="panel-title">Service Reports</h2>
-            </div>
-            <span class="panel-pill">Total {{ svc?.service_reports.total ?? 0 }}</span>
-          </div>
-
-          <div class="sr-top-split">
-            <div class="semi-donut-wrap">
-              <svg viewBox="0 0 180 100" class="semi-donut-svg">
-                <path
-                  d="M 16 88 A 74 74 0 0 1 164 88"
-                  fill="none"
-                  stroke="#e2e8f0"
-                  stroke-width="18"
-                />
-                <path
-                  d="M 16 88 A 74 74 0 0 1 164 88"
-                  fill="none"
-                  stroke="#f59e0b"
-                  :stroke-width="activeReportSeg === 'pending' ? 21 : 18"
-                  :stroke-dasharray="reportArcSegments.pendingDash"
-                  :stroke-dashoffset="reportArcSegments.pendingOffset"
-                />
-                <path
-                  d="M 16 88 A 74 74 0 0 1 164 88"
-                  fill="none"
-                  stroke="#2563eb"
-                  :stroke-width="activeReportSeg === 'active' ? 21 : 18"
-                  :stroke-dasharray="reportArcSegments.activeDash"
-                  :stroke-dashoffset="reportArcSegments.activeOffset"
-                />
-                <path
-                  d="M 16 88 A 74 74 0 0 1 164 88"
-                  fill="none"
-                  stroke="#059669"
-                  :stroke-width="activeReportSeg === 'completed' ? 21 : 18"
-                  :stroke-dasharray="reportArcSegments.completedDash"
-                />
-              </svg>
-              <div class="semi-donut-center">
-                <span class="semi-donut-pct" :style="{ color: semiDonutDisplay.color }">{{ semiDonutDisplay.pct }}%</span>
-                <span class="semi-donut-sub">{{ semiDonutDisplay.label }}</span>
-              </div>
-            </div>
-
-            <div class="sr-status-boxes" @mouseleave="activeReportSeg = null">
-              <div
-                class="sr-stat-box"
-                style="background: #ecfdf5; border-color: #a7f3d0"
-                @mouseenter="activeReportSeg = 'completed'"
-              >
-                <span class="sr-stat-lbl" style="color: #065f46">Completed</span>
-                <strong class="sr-stat-num" style="color: #047857">{{ svc?.service_reports.completed ?? 0 }}</strong>
-              </div>
-              <div
-                class="sr-stat-box"
-                style="background: #eff6ff; border-color: #bfdbfe"
-                @mouseenter="activeReportSeg = 'active'"
-              >
-                <span class="sr-stat-lbl" style="color: #1e40af">Active</span>
-                <strong class="sr-stat-num" style="color: #1d4ed8">{{ srActiveCount }}</strong>
-              </div>
-              <div
-                class="sr-stat-box"
-                style="background: #fffbeb; border-color: #fde68a"
-                @mouseenter="activeReportSeg = 'pending'"
-              >
-                <span class="sr-stat-lbl" style="color: #92400e">Draft / Pending</span>
-                <strong class="sr-stat-num" style="color: #b45309">{{ srPendingDraftCount }}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="report-types-grid">
-            <div
-              v-for="rt in reportTypeItems"
-              :key="rt.label"
-              class="rtype-chip"
-              :style="{ background: rt.bg }"
-            >
-              <span class="rtype-name">
-                <i class="legend-dot" :style="{ background: rt.color }" />
-                {{ rt.label }}
-              </span>
-              <strong class="rtype-val" :style="{ color: rt.color }">{{ rt.value }}</strong>
-            </div>
           </div>
         </div>
       </div>
 
-      <!-- ROW 3: Full-Width Compact 3-Column Module Overview Grid -->
+      <!-- ROW 3: Tabel Lengkap Teknisi & Job yang Dikerjakan Sesuai Tipe Masing-Masing + Over SLA per Teknisi -->
       <div class="sa-card panel-card">
         <div class="panel-head wrap-head">
           <div class="panel-title-wrap">
-            <span class="panel-icon icon-blue">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="7" height="7" rx="1" />
-                <rect x="14" y="3" width="7" height="7" rx="1" />
-                <rect x="14" y="14" width="7" height="7" rx="1" />
-                <rect x="3" y="14" width="7" height="7" rx="1" />
+            <span class="panel-icon icon-cyan">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
               </svg>
             </span>
-            <h2 class="panel-title">Module Overview</h2>
+            <div>
+              <h2 class="panel-title">
+                Daftar Teknisi ({{ techniciansSummary.total }}) &amp; Job yang Dikerjakan per Tipe
+              </h2>
+              <p class="panel-desc">
+                Klik tombol merah <strong>Over SLA</strong> pada baris teknisi untuk melihat pekerjaan teknisi tersebut yang melewati batas waktu.
+              </p>
+            </div>
           </div>
 
-          <div class="mod-tabs" role="tablist">
+          <div class="tech-head-badges">
+            <span class="th-pill pill-blue">Aktif Dikerjakan: <strong>{{ jobsOverview.active }} Job</strong></span>
             <button
+              v-if="jobsOverview.unassigned > 0"
               type="button"
-              class="mod-tab-btn"
-              :class="{ active: moduleGroupTab === 'all' }"
-              @click="moduleGroupTab = 'all'"
+              class="th-pill pill-amber clickable-pill"
+              @click="go('/customer-service/job-orders')"
             >
-              Semua ({{ moduleOverviewRows.length }})
+              Belum Ditugaskan: <strong>{{ jobsOverview.unassigned }} Job ↗</strong>
             </button>
             <button
               type="button"
-              class="mod-tab-btn"
-              :class="{ active: moduleGroupTab === 'sales_rental' }"
-              @click="moduleGroupTab = 'sales_rental'"
+              class="th-pill pill-rose clickable-pill"
+              @click="openOverSlaDetail('all', 'all')"
             >
-              Sales &amp; Rental
-            </button>
-            <button
-              type="button"
-              class="mod-tab-btn"
-              :class="{ active: moduleGroupTab === 'services' }"
-              @click="moduleGroupTab = 'services'"
-            >
-              Services
-            </button>
-            <button
-              type="button"
-              class="mod-tab-btn"
-              :class="{ active: moduleGroupTab === 'master' }"
-              @click="moduleGroupTab = 'master'"
-            >
-              Technicians
+              ⚠ Total Over SLA: <strong>{{ jobsOverview.overSla }} Job (Klik Lihat)</strong>
             </button>
           </div>
         </div>
 
-        <div class="mod-grid-3">
-          <button
-            v-for="row in filteredModuleRows"
-            :key="row.name"
-            type="button"
-            class="mod-card"
-            @mouseenter="warm(row.route)"
-            @click="go(row.route)"
-          >
-            <div class="mod-card-top">
-              <div class="mod-item-left">
-                <span class="mod-badge-icon" :style="{ background: row.bg, color: row.color }">
-                  <svg v-if="row.icon === 'box'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
-                  <svg v-else-if="row.icon === 'clipboard'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" /></svg>
-                  <svg v-else-if="row.icon === 'layers'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
-                  <svg v-else-if="row.icon === 'shield'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                  <svg v-else-if="row.icon === 'alert'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
-                  <svg v-else-if="row.icon === 'pin'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
-                  <svg v-else-if="row.icon === 'tool'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
-                  <svg v-else-if="row.icon === 'truck'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="1" y="3" width="15" height="13" /><polygon points="16 8 20 8 23 11 23 16 16 16 16 8" /><circle cx="5.5" cy="18.5" r="2.5" /><circle cx="18.5" cy="18.5" r="2.5" /></svg>
-                  <svg v-else width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg>
-                </span>
-                <div class="mod-text-wrap">
-                  <div class="mod-name">{{ row.name }}</div>
-                  <div class="mod-detail">{{ row.detail }}</div>
-                </div>
-              </div>
+        <div class="tech-table-wrap">
+          <table class="tech-matrix-table">
+            <thead>
+              <tr>
+                <th class="col-tech">Nama Teknisi</th>
+                <th class="col-num">Service Contract</th>
+                <th class="col-num">Service External</th>
+                <th class="col-num">Service Warranty</th>
+                <th class="col-num">Delivery</th>
+                <th class="col-num">Copier Visit</th>
+                <th class="col-num">Survey</th>
+                <th class="col-work">Dikerjakan / Total</th>
+                <th class="col-sla">Status Over SLA</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="technicianRows.length === 0">
+                <td colspan="9" class="empty-row">Belum ada data teknisi.</td>
+              </tr>
+              <tr v-for="tech in technicianRows" :key="tech.id">
+                <td class="col-tech">
+                  <div class="tech-identity">
+                    <span class="tech-avatar" :class="tech.isAvailable ? 'av-green' : 'av-slate'">
+                      {{ tech.name.slice(0, 1).toUpperCase() }}
+                    </span>
+                    <div>
+                      <div class="tech-name">{{ tech.name }}</div>
+                      <span class="tech-status-dot" :class="tech.isAvailable ? 'st-avail' : 'st-off'">
+                        {{ tech.isAvailable ? 'Available' : 'Inactive' }}
+                      </span>
+                    </div>
+                  </div>
+                </td>
 
-              <div class="mod-item-right">
-                <span class="mod-total-pill" :style="{ background: row.bg, color: row.color }">
-                  {{ row.total.toLocaleString('id-ID') }}
-                </span>
-                <span class="mod-go-arrow">↗</span>
-              </div>
-            </div>
+                <td class="col-num">
+                  <span v-if="tech.counts.service_contract > 0" class="type-count tc-blue">
+                    {{ tech.counts.service_contract }}
+                  </span>
+                  <span v-else class="type-zero">0</span>
+                </td>
 
-            <div class="mod-card-bottom">
-              <div class="mod-rate-bar">
-                <div
-                  class="mod-rate-fill"
-                  :style="{ width: `${row.rate}%`, background: row.color }"
-                />
-              </div>
-              <span class="mod-rate-pct">{{ row.rate }}% {{ row.rateLabel }}</span>
-            </div>
-          </button>
+                <td class="col-num">
+                  <span v-if="tech.counts.service_external > 0" class="type-count tc-orange">
+                    {{ tech.counts.service_external }}
+                  </span>
+                  <span v-else class="type-zero">0</span>
+                </td>
+
+                <td class="col-num">
+                  <span v-if="tech.counts.service_warranty > 0" class="type-count tc-amber">
+                    {{ tech.counts.service_warranty }}
+                  </span>
+                  <span v-else class="type-zero">0</span>
+                </td>
+
+                <td class="col-num">
+                  <span v-if="tech.counts.delivery > 0" class="type-count tc-emerald">
+                    {{ tech.counts.delivery }}
+                  </span>
+                  <span v-else class="type-zero">0</span>
+                </td>
+
+                <td class="col-num">
+                  <span v-if="tech.counts.visit > 0" class="type-count tc-violet">
+                    {{ tech.counts.visit }}
+                  </span>
+                  <span v-else class="type-zero">0</span>
+                </td>
+
+                <td class="col-num">
+                  <span v-if="tech.counts.survey > 0" class="type-count tc-cyan">
+                    {{ tech.counts.survey }}
+                  </span>
+                  <span v-else class="type-zero">0</span>
+                </td>
+
+                <td class="col-work">
+                  <div class="work-summary-cell">
+                    <span class="ws-active">{{ tech.activeCount }} Aktif</span>
+                    <span class="ws-sep">·</span>
+                    <span class="ws-done">{{ tech.completedCount }} Selesai</span>
+                    <span class="ws-total">({{ tech.totalJobs }})</span>
+                  </div>
+                </td>
+
+                <td class="col-sla">
+                  <button
+                    v-if="tech.overSlaCount > 0"
+                    type="button"
+                    class="tech-sla-btn"
+                    @click="openOverSlaDetail(tech.id, 'all')"
+                  >
+                    ⚠ {{ tech.overSlaCount }} Over SLA · Lihat
+                  </button>
+                  <span v-else class="tech-sla-safe">✓ Aman (0)</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </template>
+
+    <!-- MODAL DETAIL DAFTAR PEKERJAAN OVER SLA -->
+    <FormModal
+      :open="showOverSlaModal"
+      title="Daftar Pekerjaan Over SLA"
+      max-width="1020px"
+      @close="showOverSlaModal = false"
+    >
+      <div class="sla-modal-body">
+        <!-- Filter Bar -->
+        <div class="sla-filter-bar">
+          <div class="sla-filter-group">
+            <label class="sla-filter-lbl">Filter Teknisi:</label>
+            <select v-model="overSlaTechFilter" class="sla-select">
+              <option value="all">Semua Teknisi &amp; Unassigned ({{ allOverSlaJobs.length }})</option>
+              <option value="unassigned">Belum Ditugaskan</option>
+              <option v-for="t in technicianRows" :key="t.id" :value="t.id">
+                {{ t.name }} ({{ t.overSlaCount }} Over SLA)
+              </option>
+            </select>
+          </div>
+
+          <div class="sla-filter-group">
+            <label class="sla-filter-lbl">Tipe Job:</label>
+            <select v-model="overSlaTypeFilter" class="sla-select">
+              <option value="all">Semua Tipe Job</option>
+              <option v-for="key in JOB_TYPE_KEYS" :key="key" :value="key">
+                {{ JOB_TYPE_META[key].label }}
+              </option>
+            </select>
+          </div>
+
+          <div class="sla-count-summary">
+            Menampilkan <strong>{{ filteredOverSlaJobs.length }}</strong> pekerjaan Over SLA
+          </div>
+        </div>
+
+        <div v-if="filteredOverSlaJobs.length === 0" class="sla-empty">
+          Tidak ada pekerjaan Over SLA untuk filter yang dipilih.
+        </div>
+
+        <div v-else class="sla-list-scroll">
+          <table class="sla-detail-table">
+            <thead>
+              <tr>
+                <th>No. Job / Ref</th>
+                <th>Tipe Job</th>
+                <th>Customer &amp; Keterangan</th>
+                <th>Teknisi</th>
+                <th>Jadwal &amp; Keterlambatan</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in filteredOverSlaJobs" :key="item.id">
+                <td class="mono-bold">{{ item.refNo }}</td>
+                <td>
+                  <span
+                    class="sla-type-pill"
+                    :style="{ background: item.typeMeta.bg, color: item.typeMeta.color, borderColor: item.typeMeta.border }"
+                  >
+                    {{ item.typeMeta.label }}
+                  </span>
+                </td>
+                <td>
+                  <div class="sla-cust-name">{{ item.customerName }}</div>
+                  <div class="sla-prob-text">{{ item.problem }}</div>
+                </td>
+                <td>
+                  <span :class="item.hasTech ? 'sla-tech-assigned' : 'sla-tech-unassigned'">
+                    {{ item.techLabel }}
+                  </span>
+                </td>
+                <td>
+                  <div class="sla-sched-date">{{ formatDateTimeShort(item.scheduledAt) }}</div>
+                  <span class="sla-overdue-badge">{{ item.overdueLabel }}</span>
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="sla-open-job-btn"
+                    @click="showOverSlaModal = false; go('/customer-service/job-orders')"
+                  >
+                    Buka Job ↗
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" class="sa-refresh-btn" @click="showOverSlaModal = false; go('/customer-service/job-orders')">
+          Kelola Semua di Halaman Job Orders ↗
+        </button>
+        <button type="button" class="sla-close-btn" @click="showOverSlaModal = false">
+          Tutup
+        </button>
+      </template>
+    </FormModal>
   </div>
 </template>
 
@@ -950,8 +1350,14 @@ const formattedGeneratedAt = computed(() => {
 .sa-dashboard {
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding-bottom: 14px;
+  gap: 14px;
+  padding-bottom: 18px;
+}
+
+.btn-reset {
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 /* Header */
@@ -1072,7 +1478,7 @@ const formattedGeneratedAt = computed(() => {
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 
-/* ROW 1: Color-Accented KPI Cards */
+/* ROW 1: 4 KPI Cards */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1080,25 +1486,18 @@ const formattedGeneratedAt = computed(() => {
 }
 
 .kpi-card {
-  padding: 14px 16px;
+  padding: 15px 16px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   border-top-width: 4px;
 }
 
-.theme-blue {
-  border-top-color: #2563eb;
-}
-.theme-emerald {
-  border-top-color: #059669;
-}
-.theme-amber {
-  border-top-color: #d97706;
-}
-.theme-violet {
-  border-top-color: #7c3aed;
-}
+.theme-blue { border-top-color: #2563eb; }
+.theme-emerald { border-top-color: #059669; }
+.theme-cyan { border-top-color: #0891b2; }
+.theme-violet { border-top-color: #7c3aed; }
+.theme-rose { border-top-color: #dc2626; }
 
 .kpi-top {
   display: flex;
@@ -1123,22 +1522,11 @@ const formattedGeneratedAt = computed(() => {
   flex-shrink: 0;
 }
 
-.icon-blue {
-  background: #dbeafe;
-  color: #1d4ed8;
-}
-.icon-emerald {
-  background: #d1fae5;
-  color: #047857;
-}
-.icon-amber {
-  background: #fef3c7;
-  color: #b45309;
-}
-.icon-violet {
-  background: #ede9fe;
-  color: #6d28d9;
-}
+.icon-blue { background: #dbeafe; color: #1d4ed8; }
+.icon-emerald { background: #d1fae5; color: #047857; }
+.icon-cyan { background: #cffafe; color: #0e7490; }
+.icon-violet { background: #ede9fe; color: #6d28d9; }
+.icon-rose { background: #fee2e2; color: #b91c1c; }
 
 .kpi-label {
   font-size: 14.5px;
@@ -1149,16 +1537,23 @@ const formattedGeneratedAt = computed(() => {
 .kpi-open-chip {
   font-size: 11.5px;
   font-weight: 700;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: #f1f5f9;
   color: #334155;
+  border: 1px solid #e2e8f0;
   transition: all 0.15s ease;
 }
 
-.kpi-card:hover .kpi-open-chip {
+.btn-chip {
+  cursor: pointer;
+}
+
+.kpi-card:hover .kpi-open-chip,
+.btn-chip:hover {
   background: #0f172a;
   color: #ffffff;
+  border-color: #0f172a;
 }
 
 .kpi-main {
@@ -1170,7 +1565,7 @@ const formattedGeneratedAt = computed(() => {
 }
 
 .kpi-value {
-  font-size: 31px;
+  font-size: 32px;
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #0f172a;
@@ -1186,22 +1581,37 @@ const formattedGeneratedAt = computed(() => {
   font-weight: 700;
 }
 
-.badge-blue {
-  background: #dbeafe;
-  color: #1e40af;
+.badge-emerald { background: #d1fae5; color: #065f46; }
+.badge-amber { background: #fef3c7; color: #92400e; }
+.badge-cyan { background: #cffafe; color: #155e75; }
+
+.sla-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
-.badge-emerald {
+
+.sla-trigger-btn.is-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1.5px solid #b91c1c;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.28);
+}
+
+.sla-trigger-btn.is-danger:hover {
+  background: #b91c1c;
+  transform: scale(1.03);
+}
+
+.sla-trigger-btn.is-safe {
   background: #d1fae5;
   color: #065f46;
-}
-.badge-amber {
-  background: #fef3c7;
-  color: #92400e;
-}
-.badge-rose {
-  background: #fee2e2;
-  color: #b91c1c;
-  border: 1px solid #fca5a5;
+  border: 1px solid #a7f3d0;
 }
 
 .kpi-chips-row {
@@ -1217,48 +1627,47 @@ const formattedGeneratedAt = computed(() => {
   border-radius: 6px;
 }
 
-.sub-chip strong {
-  font-weight: 800;
+.sub-chip strong { font-weight: 800; }
+
+.chip-blue { background: #eff6ff; color: #1e40af; }
+.chip-emerald { background: #ecfdf5; color: #065f46; }
+.chip-violet { background: #f5f3ff; color: #5b21b6; }
+.chip-orange { background: #fff7ed; color: #c2410c; }
+.chip-amber { background: #fffbeb; color: #92400e; }
+.chip-rose { background: #fef2f2; color: #991b1b; }
+.chip-slate { background: #f1f5f9; color: #1e293b; }
+
+/* ROW 2: Mid 2-Column Breakdown */
+.mid-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 12px;
 }
 
-.chip-blue {
-  background: #eff6ff;
-  color: #1e40af;
-}
-.chip-emerald {
-  background: #ecfdf5;
-  color: #065f46;
-}
-.chip-violet {
-  background: #f5f3ff;
-  color: #5b21b6;
-}
-.chip-amber {
-  background: #fffbeb;
-  color: #92400e;
-}
-.chip-rose {
-  background: #fef2f2;
-  color: #991b1b;
-}
-.chip-slate {
-  background: #f1f5f9;
-  color: #1e293b;
-}
-
-/* Shared Panel Card */
 .panel-card {
-  padding: 15px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
+}
+
+.split-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.section-divider {
+  height: 1px;
+  background: #e2e8f0;
+  margin: 2px 0;
 }
 
 .panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .wrap-head {
@@ -1268,231 +1677,208 @@ const formattedGeneratedAt = computed(() => {
 .panel-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
 }
 
 .panel-title {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 15.5px;
+  font-weight: 800;
   color: #0f172a;
   margin: 0;
 }
 
-.panel-pill {
+.panel-desc {
+  font-size: 12.5px;
+  color: #334155;
+  margin: 2px 0 0;
+}
+
+.link-pill {
   font-size: 12px;
   font-weight: 700;
-  padding: 3px 9px;
-  border-radius: 7px;
-  background: #f1f5f9;
-  color: #1e293b;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.pill-emerald {
-  background: #d1fae5;
-  color: #065f46;
+.link-pill:hover {
+  background: #2563eb;
+  color: #ffffff;
 }
 
-/* ROW 2: 3-Column Analytics Grid */
-.analytics-grid-3 {
+.three-stat-cards {
   display: grid;
-  grid-template-columns: 1.15fr 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
 }
 
-.month-inspector {
+.stat-box {
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1.5px solid;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.stat-box:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 12px rgba(15, 23, 42, 0.08);
+}
+
+.box-blue { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+.box-violet { background: #f5f3ff; border-color: #ddd6fe; color: #4c1d95; }
+.box-emerald { background: #ecfdf5; border-color: #a7f3d0; color: #064e3b; }
+.box-orange { background: #fff7ed; border-color: #fed7aa; color: #7c2d12; }
+.box-amber { background: #fffbeb; border-color: #fde68a; color: #78350f; }
+
+.stat-box-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 10px;
+  gap: 4px;
+}
+
+.stat-box-lbl {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.stat-box-pct {
+  font-size: 11.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.stat-box-num {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: #0f172a;
+}
+
+.stat-box-sub {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.stat-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.1);
+  overflow: hidden;
+}
+
+.stat-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+/* Right Panel: Job Progress + 6-Bar Type Chart */
+.sla-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
   border-radius: 9px;
+  border: 1.5px solid #cbd5e1;
   background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  font-size: 12px;
   color: #1e293b;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.month-inspector-stats {
+.sla-header-btn.has-breach {
+  background: #fef2f2;
+  border-color: #f87171;
+  color: #b91c1c;
+}
+
+.sla-header-btn.has-breach:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+}
+
+.sla-header-cta {
+  font-weight: 800;
+  text-decoration: underline;
+}
+
+.job-progress-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.jps-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.mi-chip {
-  padding: 2px 7px;
-  border-radius: 5px;
+.jps-active { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+.jps-done { background: #ecfdf5; border-color: #a7f3d0; color: #064e3b; }
+.jps-sla {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.jps-sla:hover {
+  transform: translateY(-2px);
+  border-color: #dc2626;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.15);
+}
+
+.jps-lbl {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.jps-val {
+  font-size: 24px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.1;
+}
+
+.jps-sla .jps-val {
+  color: #dc2626;
+}
+
+.jps-note {
   font-size: 11.5px;
   font-weight: 600;
+  color: #334155;
 }
 
-.mi-indigo {
-  background: #eef2ff;
-  color: #3730a3;
-}
-.mi-sky {
-  background: #e0f2fe;
-  color: #075985;
-}
-.mi-emerald {
-  background: #d1fae5;
-  color: #065f46;
+.jps-cta-link {
+  color: #b91c1c;
+  font-weight: 800;
+  text-decoration: underline;
 }
 
-.stacked-chart {
+.vbar-chart-6 {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   align-items: end;
-}
-
-.stacked-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 4px;
-  border-radius: 10px;
-  border: 1.5px solid transparent;
-  background: transparent;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.stacked-col:hover,
-.stacked-col.is-selected {
-  background: #eff6ff;
-  border-color: #93c5fd;
-}
-
-.stacked-total {
-  font-size: 13px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.stacked-bars-wrap {
-  width: 100%;
-  max-width: 44px;
-  height: 104px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 8px;
-  background: #f1f5f9;
-}
-
-.stack-seg {
-  width: 100%;
-  border-radius: 4px;
-  transition: height 0.3s ease;
-}
-
-.seg-indigo {
-  background: #4f46e5;
-}
-.seg-sky {
-  background: #0284c7;
-}
-.seg-emerald {
-  background: #059669;
-}
-.seg-empty {
-  height: 5px;
-  background: #cbd5e1;
-}
-
-.stacked-month {
-  font-size: 12px;
-  color: #1e293b;
-  font-weight: 700;
-}
-
-.chart-legend {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-}
-
-.legend-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #1e293b;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.legend-btn:hover {
-  border-color: #4f46e5;
-  background: #f8fafc;
-}
-
-.legend-btn.active {
-  background: #0f172a;
-  color: #ffffff;
-  border-color: #0f172a;
-}
-
-.legend-btn.dimmed {
-  opacity: 0.48;
-}
-
-.legend-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 3px;
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-/* Vivid Job Orders Vertical Chart */
-.job-bar-callout {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  font-size: 12px;
-  color: #1e293b;
-  min-height: 34px;
-}
-
-.jbc-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-
-.jbc-pct {
-  color: #334155;
-  font-weight: 600;
-}
-
-.jbc-hint {
-  color: #2563eb;
-  font-weight: 700;
-}
-
-.vbar-chart {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-  align-items: end;
   flex: 1;
+  padding-top: 4px;
 }
 
 .vbar-col {
@@ -1518,14 +1904,15 @@ const formattedGeneratedAt = computed(() => {
 .vbar-count {
   font-size: 13px;
   font-weight: 800;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
+  border: 1px solid;
 }
 
 .vbar-track {
   width: 100%;
   max-width: 38px;
-  height: 112px;
+  height: 106px;
   display: flex;
   align-items: flex-end;
   background: #f1f5f9;
@@ -1547,281 +1934,408 @@ const formattedGeneratedAt = computed(() => {
   line-height: 1.2;
 }
 
-/* Service Reports Compact Split */
-.sr-top-split {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.semi-donut-wrap {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.semi-donut-svg {
-  width: 158px;
-  height: 90px;
-  overflow: visible;
-}
-
-.semi-donut-center {
-  position: absolute;
-  bottom: 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.semi-donut-pct {
-  font-size: 24px;
-  font-weight: 800;
-  color: #0f172a;
-  line-height: 1;
-}
-
-.semi-donut-sub {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #475569;
-  margin-top: 2px;
-}
-
-.sr-status-boxes {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.sr-stat-box {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
-}
-
-.sr-stat-box:hover {
-  transform: translateX(-2px);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
-}
-
-.sr-stat-lbl {
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.sr-stat-num {
-  font-size: 15px;
-  font-weight: 800;
-}
-
-.report-types-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: auto;
-}
-
-.rtype-chip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-}
-
-.rtype-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: #1e293b;
-  font-weight: 700;
-}
-
-.rtype-val {
-  font-size: 13.5px;
-  font-weight: 800;
-}
-
-/* ROW 3: Full-Width 3-Column Module Overview */
-.mod-tabs {
+/* ROW 3: Technician Workload & Over SLA Matrix Table */
+.tech-head-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  background: #f1f5f9;
-  padding: 3px;
-  border-radius: 9px;
+  gap: 8px;
 }
 
-.mod-tab-btn {
-  padding: 4px 11px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: #334155;
-  font-size: 12px;
+.th-pill {
+  font-size: 12.5px;
   font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid;
+}
+
+.pill-blue { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
+.pill-amber { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.pill-rose { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
+
+.clickable-pill {
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
-.mod-tab-btn.active {
-  background: #2563eb;
-  color: #ffffff;
-  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.3);
+.clickable-pill:hover {
+  filter: brightness(0.96);
+  transform: translateY(-1px);
 }
 
-.mod-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+.tech-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
 }
 
-.mod-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 11px 13px;
-  border-radius: 11px;
-  border: 1.5px solid #e2e8f0;
-  background: #ffffff;
-  cursor: pointer;
-  text-align: left;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+.tech-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
 }
 
-.mod-card:hover {
+.tech-matrix-table th {
   background: #f8fafc;
-  border-color: #93c5fd;
-  transform: translateY(-2px);
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 11px 10px;
+  border-bottom: 2px solid #cbd5e1;
+  white-space: nowrap;
 }
 
-.mod-card-top {
+.tech-matrix-table td {
+  padding: 10px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: middle;
+}
+
+.tech-matrix-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.tech-matrix-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.col-tech {
+  text-align: left;
+  min-width: 175px;
+}
+
+.col-num {
+  text-align: center;
+  width: 10%;
+}
+
+.col-work {
+  text-align: center;
+  min-width: 165px;
+  white-space: nowrap;
+}
+
+.col-sla {
+  text-align: center;
+  min-width: 155px;
+  white-space: nowrap;
+}
+
+.tech-identity {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
 }
 
-.mod-item-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.mod-text-wrap {
-  min-width: 0;
-}
-
-.mod-badge-icon {
-  width: 36px;
-  height: 36px;
+.tech-avatar {
+  width: 34px;
+  height: 34px;
   border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: 14px;
+  font-weight: 800;
   flex-shrink: 0;
 }
 
-.mod-name {
-  font-size: 13.5px;
-  font-weight: 700;
+.av-green { background: #d1fae5; color: #065f46; }
+.av-slate { background: #e2e8f0; color: #475569; }
+
+.tech-name {
+  font-size: 14px;
+  font-weight: 800;
   color: #0f172a;
 }
 
-.mod-detail {
-  font-size: 12px;
-  color: #334155;
-  font-weight: 500;
-  margin-top: 1px;
-}
-
-.mod-item-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.mod-total-pill {
-  font-size: 14.5px;
-  font-weight: 800;
-  padding: 4px 10px;
-  border-radius: 8px;
-  min-width: 38px;
-  text-align: center;
-}
-
-.mod-go-arrow {
-  font-size: 13px;
-  font-weight: 800;
-  color: #64748b;
-  transition: transform 0.15s ease, color 0.15s ease;
-}
-
-.mod-card:hover .mod-go-arrow {
-  color: #2563eb;
-  transform: translate(2px, -2px);
-}
-
-.mod-card-bottom {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.mod-rate-bar {
-  flex: 1;
-  height: 7px;
-  background: #e2e8f0;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.mod-rate-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.35s ease;
-}
-
-.mod-rate-pct {
+.tech-status-dot {
   font-size: 11.5px;
-  color: #334155;
   font-weight: 700;
+}
+
+.st-avail { color: #059669; }
+.st-off { color: #64748b; }
+
+.type-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.tc-blue { background: #dbeafe; color: #1e40af; }
+.tc-orange { background: #ffedd5; color: #c2410c; }
+.tc-amber { background: #fef3c7; color: #92400e; }
+.tc-emerald { background: #d1fae5; color: #065f46; }
+.tc-violet { background: #ede9fe; color: #5b21b6; }
+.tc-cyan { background: #cffafe; color: #155e75; }
+
+.type-zero {
+  color: #94a3b8;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.work-summary-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+
+.ws-active {
+  font-weight: 800;
+  color: #1d4ed8;
+}
+
+.ws-sep {
+  color: #94a3b8;
+}
+
+.ws-done {
+  font-weight: 700;
+  color: #047857;
+}
+
+.ws-total {
+  font-weight: 700;
+  color: #475569;
+}
+
+.tech-sla-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1.5px solid #f87171;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tech-sla-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+}
+
+.tech-sla-safe {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.empty-row {
+  text-align: center;
+  color: #64748b;
+  padding: 24px !important;
+}
+
+/* OVER SLA DETAIL MODAL */
+.sla-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sla-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+
+.sla-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sla-filter-lbl {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.sla-select {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sla-count-summary {
+  margin-left: auto;
+  font-size: 13px;
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+.sla-empty {
+  padding: 28px;
+  text-align: center;
+  background: #ecfdf5;
+  color: #065f46;
+  font-weight: 700;
+  border-radius: 10px;
+}
+
+.sla-list-scroll {
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.sla-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.sla-detail-table th {
+  position: sticky;
+  top: 0;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-weight: 800;
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 2px solid #cbd5e1;
+}
+
+.sla-detail-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: middle;
+}
+
+.mono-bold {
+  font-family: monospace;
+  font-weight: 800;
+  color: #0f172a;
   white-space: nowrap;
 }
 
-/* Responsive Breakpoints */
+.sla-type-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.sla-cust-name {
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.sla-prob-text {
+  font-size: 12px;
+  color: #475569;
+  margin-top: 2px;
+}
+
+.sla-tech-assigned {
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.sla-tech-unassigned {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.sla-sched-date {
+  font-size: 12px;
+  color: #334155;
+  font-weight: 600;
+}
+
+.sla-overdue-badge {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.sla-open-job-btn {
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sla-open-job-btn:hover {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.sla-close-btn {
+  padding: 7px 16px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Responsive */
 @media (max-width: 1240px) {
-  .kpi-grid,
-  .mod-grid-3 {
+  .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .analytics-grid-3 {
+  .mid-grid-2 {
     grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 720px) {
   .kpi-grid,
-  .mod-grid-3 {
+  .three-stat-cards,
+  .job-progress-strip {
     grid-template-columns: 1fr;
   }
-  .report-types-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .vbar-chart-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 </style>
