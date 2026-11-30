@@ -577,11 +577,12 @@ onUnmounted(() => {
             </button>
           </template>
 
+          <!-- Assign saat survey masih Pending -->
           <button
-            v-if="isSurveyMatched(row)"
-            class="action-btn"
-            style="color: var(--color-primary); border-color: transparent;"
-            :title="row.technician_id ? 'Re-assign Teknisi Survey' : 'Assign Teknisi Survey'"
+            v-if="!isSurveyMatched(row) && !isSurveyNotMatched(row)"
+            class="action-btn action-btn--assign"
+            type="button"
+            title="Assign Teknisi Survey"
             @click="openAssign(row)"
           >
             <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -589,6 +590,22 @@ onUnmounted(() => {
               <circle cx="8.5" cy="7" r="4"></circle>
               <line x1="20" y1="8" x2="20" y2="14"></line>
               <line x1="23" y1="11" x2="17" y2="11"></line>
+            </svg>
+          </button>
+
+          <!-- Re-assign saat survey sudah Cocok/Matched -->
+          <button
+            v-if="isSurveyMatched(row)"
+            class="action-btn action-btn--reassign"
+            type="button"
+            title="Re-assign Teknisi Survey"
+            @click="openAssign(row)"
+          >
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="8.5" cy="7" r="4"></circle>
+              <polyline points="20.5 9.5 23 12 20.5 14.5"></polyline>
+              <line x1="23" y1="12" x2="16.5" y2="12"></line>
             </svg>
           </button>
 
