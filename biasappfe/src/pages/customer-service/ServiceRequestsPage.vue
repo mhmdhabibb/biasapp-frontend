@@ -1123,7 +1123,7 @@ let srTimer: any = null;
 async function silentRefresh() {
   if (showModal.value || showRequestDetailModal.value) return;
   try {
-    await fetchRequests();
+    await fetchRequests(true);
   } catch {}
 }
 
@@ -1150,14 +1150,8 @@ onMounted(async () => {
   } finally {
     isLoading.value = false;
   }
-  // Pre-warm embedded tab JS chunks immediately after table paints so tab clicks are instant
-  setTimeout(() => {
-    void loadDeliveryMonitoringPage();
-    void loadCopierReportsPage();
-    void loadSurveyPage();
-    void loadMaintenanceSchedulesPage();
-    void loadStandaloneServiceHistoryPage();
-  }, 120);
+  // Load supporting master data (technicians/customers/units) for assign/detail modals.
+  void ensureResourcesLoaded(route.path);
   srTimer = setInterval(silentRefresh, 30000);
   window.addEventListener("focus", silentRefresh);
   window.addEventListener("bias:data-mutated", silentRefresh);
