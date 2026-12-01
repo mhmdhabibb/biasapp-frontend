@@ -1428,7 +1428,7 @@ async function handleDelete() {
   }
   if (!itemToDelete.value) return
   try {
-    await resources.atlasGreatReadings.delete(itemToDelete.value.id)
+    await resources.atlasGreatReadings.remove(itemToDelete.value.id)
     toast.success('Pencatatan berhasil dihapus')
     showDeleteConfirm.value = false
     itemToDelete.value = null
@@ -4288,8 +4288,7 @@ async function exportExcel() {
 
 .atlas-great-page {
   padding: 1.5rem;
-  max-width: 1400px;
-  margin: 0 auto;
+  width: 100%;
 }
 
 /* Info Banner */
