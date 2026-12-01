@@ -324,6 +324,7 @@ function getRelationBucket(
   switch (relType) {
     case "rental":
     case "contract":
+    case "rental_invoice":
       return "rental_contract";
     case "sale":
     case "sales_invoice":
@@ -517,13 +518,61 @@ function formatRupiah(val: number | null | undefined): string {
 
 
 function openActivityRef(act: TrackedActivityItem) {
-  if (act.relation_type === "service_report") {
-    router.push({ path: "/customer-service/service-reports", query: { q: act.ref_no || "" } });
-    emit("close");
-  } else if (act.relation_type === "delivery_order") {
-    router.push({ path: "/customer-service/service-requests", query: { tab: "delivery", q: act.ref_no || "" } });
-    emit("close");
+  const ref = String(act.ref_no || "");
+  const recordId = String(act.record_id || "");
+  let path = "";
+  let query: Record<string, string> = {};
+
+  switch (act.relation_type) {
+    case "service_report":
+      path = "/customer-service/service-reports";
+      query = { tab: "service", q: ref || recordId };
+      break;
+    case "service_request":
+      path = "/customer-service/service-reports";
+      query = { tab: "service", q: recordId || ref };
+      break;
+    case "delivery_order":
+      path = "/customer-service/service-reports";
+      query = { tab: "delivery", q: ref || recordId };
+      break;
+    case "rental":
+      path = "/customer-service/rentals";
+      query = { q: ref || recordId };
+      break;
+    case "sale":
+      path = "/customer-service/sales";
+      query = { q: ref || recordId };
+      break;
+    case "sales_invoice":
+      path = "/customer-service/sales-invoices";
+      query = { q: ref || recordId };
+      break;
+    case "rental_invoice":
+      path = "/customer-service/rental-invoices";
+      query = { q: ref || recordId };
+      break;
+    default:
+      return;
   }
+
+  void router.push({ path, query });
+  emit("close");
+}
+
+function isActivityNavigable(act: TrackedActivityItem): boolean {
+  return Boolean(
+    (act.ref_no || act.record_id) &&
+      [
+        "service_report",
+        "service_request",
+        "delivery_order",
+        "rental",
+        "sale",
+        "sales_invoice",
+        "rental_invoice",
+      ].includes(act.relation_type),
+  );
 }
 function formatStatusLabel(status: string | null | undefined): string {
   if (!status) return "-";
@@ -587,6 +636,7 @@ function relationPillStyle(relType: string): {
   switch (relType) {
     case "rental":
     case "contract":
+    case "rental_invoice":
       return { bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe" };
     case "sale":
     case "sales_invoice":
@@ -1092,11 +1142,11 @@ const isComputerItem = computed(() => {
                       </span>
                       <div class="ref-no-row">
                         <a
-                          v-if="act.ref_no && (act.relation_type === 'service_report' || act.relation_type === 'delivery_order')"
+                          v-if="isActivityNavigable(act)"
                           href="#"
                           class="ref-no ref-no-link"
                           @click.prevent="openActivityRef(act)"
-                        >{{ act.ref_no }}</a>
+                        >{{ act.ref_no || act.record_id }}</a>
                         <span v-else class="ref-no">{{ act.ref_no || "-" }}</span>
                         <span v-if="act.qty > 1 || targetKind === 'product'" class="qty-pill">
                           {{ act.qty }} qty
@@ -1331,7 +1381,13 @@ const isComputerItem = computed(() => {
                       >
                         {{ act.relation_label }}
                       </span>
-                      <div class="ref-no">{{ act.ref_no || "-" }}</div>
+                      <a
+                        v-if="isActivityNavigable(act)"
+                        href="#"
+                        class="ref-no ref-no-link"
+                        @click.prevent="openActivityRef(act)"
+                      >{{ act.ref_no || act.record_id }}</a>
+                      <div v-else class="ref-no">{{ act.ref_no || "-" }}</div>
                     </td>
                     <td>{{ act.qty }}</td>
                     <td class="td-detail">

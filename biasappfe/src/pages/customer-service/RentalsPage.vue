@@ -2687,6 +2687,7 @@ function isExpired(row: any): boolean {
       permission="rental"
       :show-hard-delete="hardDelete.isSuperadmin"
       :search-placeholder="t('rentals.search')"
+      :initial-search="String(route.query.q || '')"
       @edit="openEdit"
       @delete="openDeleteRentalModal"
       @hard-delete="hardDelete.open"

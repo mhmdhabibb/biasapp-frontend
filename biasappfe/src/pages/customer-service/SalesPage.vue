@@ -2183,6 +2183,7 @@ function printReceipt(item: any, existingWindow?: Window | null) {
         :columns="columns"
         :data="filteredSales"
         search-placeholder="Search sales..."
+        :initial-search="String(route.query.q || '')"
         @edit="openEdit"
         @delete="openDelete"
       >

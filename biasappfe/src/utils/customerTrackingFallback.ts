@@ -68,6 +68,7 @@ export async function buildClientFallbackTracking(
     contracts,
     sales,
     salesInvoices,
+    rentalInvoices,
     deliveryOrders,
     serviceReports,
     serviceRequests,
@@ -83,6 +84,7 @@ export async function buildClientFallbackTracking(
     safeList(() => resources.contracts.list(query, false, true)),
     safeList(() => resources.sales.list(query, false, true)),
     safeList(() => resources.salesInvoices.list(query, false, true)),
+    safeList(() => resources.rentalInvoices.list(query, false, true)),
     safeList(() => resources.deliveryOrders.list(query, false, true)),
     safeList(() => resources.serviceReports.list(query, false, true)),
     safeList(() => resources.serviceRequests.list(query, false, true)),
@@ -283,7 +285,44 @@ export async function buildClientFallbackTracking(
     }
   }
 
-  // 5. Delivery Orders
+  // 5. Rental Invoices (unit only)
+  if (targetKind === "unit") {
+    for (const inv of rentalInvoices) {
+      const meterDetails =
+        inv.meter_details || inv.rental_invoice_meter_details || [];
+      const matchesMeterDetail = meterDetails.some((detail: any) => {
+        const contractItem =
+          detail.contract_item ||
+          contractItems.find(
+            (item: any) =>
+              String(item.id) === String(detail.contract_item_id || ""),
+          );
+        return String(contractItem?.unit_id || "") === targetId;
+      });
+      const linkedRental = inv.rental || rentMap.get(String(inv.rental_id || ""));
+      const matchesRentalItem = (linkedRental?.rental_items || []).some(
+        (rentalItem: any) => String(rentalItem.unit_id || "") === targetId,
+      );
+      if (!matchesMeterDetail && !matchesRentalItem) continue;
+
+      pushActivity(inv.customer_id, inv.customer, {
+        id: `rental_invoice:${inv.id}`,
+        relation_type: "rental_invoice",
+        relation_label: "Invoice Rental",
+        ref_no: inv.invoice_no || "",
+        record_id: String(inv.id),
+        date: inv.invoice_date || inv.created_at || null,
+        end_date: inv.due_date || null,
+        status: String(inv.payment_status || inv.status || ""),
+        qty: 1,
+        unit_price: Number(inv.total_pay || 0),
+        location: String(linkedRental?.installation_address || "").trim(),
+        notes: String(inv.po_no || "").trim(),
+      });
+    }
+  }
+
+  // 6. Delivery Orders
   for (const d of deliveryOrders) {
     if (!d?.customer_id) continue;
     const dItems = d.delivery_order_items || [];

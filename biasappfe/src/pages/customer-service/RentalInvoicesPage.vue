@@ -3645,6 +3645,7 @@ function printInvoice(item: any) {
       :columns="columns"
       :data="filteredData"
       search-placeholder="Search invoices..."
+      :initial-search="String(route.query.q || '')"
       @edit="openEdit"
       @delete="openDelete"
       :perPage="20"

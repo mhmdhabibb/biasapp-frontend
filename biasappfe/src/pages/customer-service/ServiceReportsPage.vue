@@ -219,6 +219,10 @@ function onDataMutated() {
 }
 
 onMounted(async () => {
+  const requestedTab = String(route.query.tab || '')
+  if (['service', 'delivery', 'sparepart', 'first_installation'].includes(requestedTab)) {
+    activeTab.value = requestedTab as typeof activeTab.value
+  }
   if (route.query.customer_id) {
     customerFilter.value = String(route.query.customer_id)
   }
@@ -248,6 +252,13 @@ onUnmounted(() => {
 
 watch(() => route.query.q, (val) => {
   initialSearchQuery.value = String(val || '')
+})
+
+watch(() => route.query.tab, (val) => {
+  const requestedTab = String(val || '')
+  if (['service', 'delivery', 'sparepart', 'first_installation'].includes(requestedTab)) {
+    activeTab.value = requestedTab as typeof activeTab.value
+  }
 })
 
 watch(activeTab, (tab) => {
@@ -853,6 +864,12 @@ function printDO(item: any) {
   printDeliveryServiceHistory(item)
 }
 
+function isDeliveryActionReady(row: any): boolean {
+  return ['completed', 'delivered'].includes(
+    String(row?.status || '').trim().toLowerCase(),
+  )
+}
+
 // ── SR Detail Modal ─────────────────────────────────────────────────────────
 const showSrDetail = ref(false)
 const srDetailItem = ref<any>(null)
@@ -868,9 +885,9 @@ function getDoItemName(item: any): string {
   return formatDeliveryOrderItemLabel(item, { findProduct, findUnit, findBrand, findUnitType })
 }
 
-async function openDoDetail(row: any) {
+async function openDoDetail(row: any, tab: 'info' | 'items' | 'signatures' = 'info') {
   doDetailItem.value = row
-  doDetailTab.value = 'info'
+  doDetailTab.value = tab
   showDoDetail.value = true
   isLoadingDoDetail.value = true
   try {
@@ -1495,7 +1512,7 @@ function printTable() {
         </button>
       </template>
     </DataTable>
-    <DataTable v-if="activeTab === 'delivery'" :columns="doColumns" :data="deliveryHistories" search-placeholder="Search delivery history...">
+    <DataTable v-if="activeTab === 'delivery'" :columns="doColumns" :data="deliveryHistories" search-placeholder="Search delivery history..." :initial-search="initialSearchQuery">
       <template #cell-do_number="{ value, row }">
         <span class="do-link" @click="openDoDetail(row)">{{ value }}</span>
       </template>
@@ -1511,19 +1528,19 @@ function printTable() {
       </template>
       <template #cell-delivery_date="{ value }">{{ value ? new Date(value).toLocaleDateString('en-GB') : '-' }}</template>
       <template #cell-status="{ value }">
-        <span :class="value === 'delivered' ? 'badge badge-success' : value === 'in_transit' ? 'badge badge-info' : 'badge badge-neutral'">
+        <span :class="['completed', 'delivered'].includes(String(value || '').toLowerCase()) ? 'badge badge-success' : value === 'in_transit' ? 'badge badge-info' : 'badge badge-neutral'">
           {{ String(value || '-').replace('_', ' ') }}
         </span>
       </template>
       <template #actions="{ row }">
-        <button v-if="can('delivery_order:read') && row.status === 'delivered'" class="action-btn" title="Print Delivery Order" @click="printDeliveryOrder(row)" style="color: var(--color-primary); border-color: transparent; margin-right: 4px;">
+        <button v-if="can('delivery_order:read') && isDeliveryActionReady(row)" class="action-btn" title="Print Delivery Order" @click="printDeliveryOrder(row)" style="color: var(--color-primary); border-color: transparent; margin-right: 4px;">
           <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="6 9 6 2 18 2 18 9"></polyline>
             <path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"></path>
             <rect x="6" y="14" width="12" height="8"></rect>
           </svg>
         </button>
-        <button v-if="can('delivery_order:read') && row.status === 'delivered'" class="action-btn" title="Print Service History" @click="printDO(row)" style="color: var(--color-info); border-color: transparent;">
+        <button v-if="can('delivery_order:read') && isDeliveryActionReady(row)" class="action-btn" title="Print Service History" @click="printDO(row)" style="color: var(--color-info); border-color: transparent;">
           <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
@@ -1532,7 +1549,7 @@ function printTable() {
             <polyline points="10 9 9 9 8 9"></polyline>
           </svg>
         </button>
-        <button v-if="can('delivery_order:read') && row.status === 'delivered'" class="action-btn" title="Photo Dokumentasi" @click="printPhotoDokumentasi(row)" style="color: var(--color-success, #10b981); border-color: transparent; margin-left: 4px;">
+        <button v-if="can('delivery_order:read') && isDeliveryActionReady(row)" class="action-btn" title="Lihat Foto Dokumentasi" aria-label="Lihat Foto Dokumentasi" @click="openDoDetail(row, 'items')" style="color: var(--color-success, #10b981); border-color: transparent; margin-left: 4px;">
           <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
           </svg>
@@ -1926,7 +1943,7 @@ function printTable() {
           <div class="detail-field">
             <span>Status</span>
             <strong>
-              <span class="badge" :class="doDetailItem.status === 'delivered' ? 'badge-success' : doDetailItem.status === 'in_transit' ? 'badge-info' : 'badge-warning'">
+              <span class="badge" :class="isDeliveryActionReady(doDetailItem) ? 'badge-success' : doDetailItem.status === 'in_transit' ? 'badge-info' : 'badge-warning'">
                 {{ String(doDetailItem.status || '-').replace('_', ' ') }}
               </span>
             </strong>
@@ -2037,7 +2054,7 @@ function printTable() {
         </div>
       </template>
       <template #footer>
-        <div v-if="doDetailItem && (doDetailItem.status === 'delivered' || doDetailItem.status === 'completed')" style="display: flex; gap: 8px; margin-right: auto;">
+        <div v-if="doDetailItem && isDeliveryActionReady(doDetailItem)" style="display: flex; gap: 8px; margin-right: auto;">
           <button
             type="button"
             class="btn btn-outline"

@@ -1213,7 +1213,7 @@ async function printReceiptAsync(item: any, approved: any) {
       </div>
     </div>
 
-    <DataTable :columns="columns" :data="filteredData" search-placeholder="Search sales invoices..." @edit="openEdit" @delete="openDelete">
+    <DataTable :columns="columns" :data="filteredData" search-placeholder="Search sales invoices..." :initial-search="String(route.query.q || '')" @edit="openEdit" @delete="openDelete">
       <template #cell-customer_id="{ value }">{{ customerName(value as any) }}</template>
       <template #cell-sale_id="{ value }">{{ saleRef(value) }}</template>
       <template #cell-po_no="{ row }">
