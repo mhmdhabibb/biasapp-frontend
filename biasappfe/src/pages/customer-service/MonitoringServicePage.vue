@@ -6,7 +6,7 @@ import PageHeader from "@/components/ui/PageHeader.vue";
 import { useMasterStore } from "@/composables/useMasterStore";
 import { usePermission } from "@/composables/usePermission";
 import type { TableColumn } from "@/types";
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 const router = useRouter();
@@ -14,7 +14,6 @@ const route = useRoute();
 const { can } = usePermission();
 const masterStore = useMasterStore();
 const { ensureResourcesLoaded } = masterStore;
-const isLoading = ref(true);
 
 const {
   serviceRequests,
@@ -33,8 +32,18 @@ const {
   formatUnitDisplayName,
 } = masterStore;
 
+const hasCachedStoreData = computed(
+  () =>
+    (serviceRequests.value?.length || 0) +
+      (jobOrders.value?.length || 0) +
+      (serviceReports.value?.length || 0) +
+      (deliveryOrders.value?.length || 0) >
+    0,
+);
+const isLoading = ref(!hasCachedStoreData.value);
+
 async function loadData(force = false) {
-  isLoading.value = true;
+  if (force || !hasCachedStoreData.value) isLoading.value = true;
   try {
     if (force) {
       const needed = [
@@ -87,6 +96,22 @@ const activeCategory = ref<ServiceCategory>("all");
 // Filters per Customer & per Teknisi
 const selectedCustomerId = ref<any>(null);
 const selectedTechnicianId = ref<any>(null);
+
+const initialSearchQuery = computed(() =>
+  String(route.query.q || route.query.search || "").trim(),
+);
+
+watch(
+  initialSearchQuery,
+  (q) => {
+    if (q) {
+      activeCategory.value = "all";
+      selectedCustomerId.value = null;
+      selectedTechnicianId.value = null;
+    }
+  },
+  { immediate: true },
+);
 
 const customerFilterOptions = computed(() => {
   const list = (customers.value || []) as any[];
@@ -369,12 +394,18 @@ const allMonitoredServices = computed<MonitoredService[]>(() => {
     const custId =
       j.customer_id ||
       j.service_request?.customer_id ||
-      j.delivery_order?.customer_id;
+      j.delivery_order?.customer_id ||
+      j.survey?.customer_id ||
+      j.service_report?.customer_id;
     const custObj =
-      j.customer || j.service_request?.customer || j.delivery_order?.customer;
+      j.customer ||
+      j.service_request?.customer ||
+      j.delivery_order?.customer ||
+      j.survey?.customer ||
+      j.service_report?.customer;
 
-    const unitId = j.unit_id || j.service_request?.unit_id;
-    const unitObj = j.unit || j.service_request?.unit;
+    const unitId = j.unit_id || j.service_request?.unit_id || j.survey?.unit_id;
+    const unitObj = j.unit || j.service_request?.unit || j.survey?.unit;
     const isExt = !!j.service_request?.is_external;
     const extBrand = j.service_request?.external_brand;
     const extModel = j.service_request?.external_model;
@@ -392,6 +423,9 @@ const allMonitoredServices = computed<MonitoredService[]>(() => {
     let joLabel = "Job Order (SPK)";
     if (j.job_type === "visit") joLabel = "Job Order (Visit)";
     else if (j.job_type === "delivery") joLabel = "Job Order (Delivery)";
+    else if (j.job_type === "survey" || j.survey_id) joLabel = "Job Order (Survey)";
+    else if (j.job_type === "maintenance" || j.job_type === "maintenance_visit")
+      joLabel = "Job Order (Service Warranty)";
 
     const cAt = j.created_at || j.scheduled_date || new Date().toISOString();
     const uAt = j.updated_at || j.created_at || cAt;
@@ -399,12 +433,30 @@ const allMonitoredServices = computed<MonitoredService[]>(() => {
       String(j.status || "").toLowerCase(),
     );
 
+    const primaryJobNo =
+      j.job_order_no ||
+      j.delivery_order?.do_number ||
+      j.service_request?.request_no ||
+      j.survey?.survey_no ||
+      j.service_report?.report_no ||
+      "JO-" + String(j.id).slice(0, 8).toUpperCase();
+
+    const searchRefs = [
+      j.job_order_no,
+      j.delivery_order?.do_number,
+      j.service_request?.request_no,
+      j.survey?.survey_no,
+      j.service_report?.report_no,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
     result.push({
       id: j.id,
       category: "job_order",
       category_label: joLabel,
-      service_no:
-        j.job_order_no || "JO-" + String(j.id).slice(0, 8).toUpperCase(),
+      service_no: primaryJobNo,
+      _search_refs: searchRefs,
       customer_id: custId,
       customer_name: resolveCustomerName(custId, custObj),
       unit_name: unitInfo.name,
@@ -412,6 +464,8 @@ const allMonitoredServices = computed<MonitoredService[]>(() => {
       problem:
         j.instructions ||
         j.service_request?.problem_description ||
+        j.delivery_order?.notes ||
+        j.survey?.remarks ||
         "Technician job assignment instructions",
       technician_id: j.technician_id,
       technician_name: resolveTechnicianName(j.technician_id, j.technician),
@@ -422,13 +476,13 @@ const allMonitoredServices = computed<MonitoredService[]>(() => {
       updatedAtMs: new Date(uAt).getTime() || Date.now(),
       is_completed: isComp,
       target_route: j.delivery_order_id
-        ? `/customer-service/delivery-monitoring`
+        ? `/customer-service/delivery`
         : j.survey_id
           ? `/customer-service/surveys`
           : j.job_type === "visit"
             ? `/customer-service/copier-reports`
             : `/customer-service/service-requests`,
-    });
+    } as any);
   }
 
   // 4. Service Requests / Call Service (Tiket Keluhan Masuk)
@@ -852,6 +906,7 @@ function navigateToDetail(item: MonitoredService) {
       :columns="columns"
       :data="displayedServices"
       :loading="isLoading"
+      :initial-search="initialSearchQuery"
       permission="service_report"
       search-placeholder="Search all services, customer, unit, problem..."
       maxHeight="calc(100vh - 470px)"

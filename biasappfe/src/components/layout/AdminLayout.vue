@@ -101,6 +101,7 @@ const pageTitle = computed(() => {
     "/customer-service/service-requests": "Services",
     "/customer-service/job-orders": "Job Orders",
     "/customer-service/service-reports": "Service Reports",
+    "/customer-service/monitoring-service": "Monitoring Service",
     "/customer-service/surveys": "Survey",
     "/customer-service/standalone-service-history": "Service History Mandiri",
     "/customer-service/monthly-meter-readings": "Monthly Meter Readings",

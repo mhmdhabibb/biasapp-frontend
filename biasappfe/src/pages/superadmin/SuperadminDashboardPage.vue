@@ -695,6 +695,15 @@ function openOverSlaDetail(techId = 'all', typeKey: 'all' | JobCategoryKey = 'al
   overSlaTechFilter.value = techId
   overSlaTypeFilter.value = typeKey
   showOverSlaModal.value = true
+  warm('/customer-service/monitoring-service')
+}
+
+function openJobInMonitoring(refCode: string) {
+  showOverSlaModal.value = false
+  void router.push({
+    path: '/customer-service/monitoring-service',
+    query: refCode ? { q: refCode } : undefined,
+  })
 }
 
 function formatDateTimeShort(val: string): string {
@@ -1323,7 +1332,8 @@ const formattedGeneratedAt = computed(() => {
                   <button
                     type="button"
                     class="sla-open-job-btn"
-                    @click="showOverSlaModal = false; go('/customer-service/job-orders')"
+                    @mouseenter="warm('/customer-service/monitoring-service')"
+                    @click="openJobInMonitoring(item.refNo)"
                   >
                     Buka Job ↗
                   </button>
@@ -1335,8 +1345,8 @@ const formattedGeneratedAt = computed(() => {
       </div>
 
       <template #footer>
-        <button type="button" class="sa-refresh-btn" @click="showOverSlaModal = false; go('/customer-service/job-orders')">
-          Kelola Semua di Halaman Job Orders ↗
+        <button type="button" class="sa-refresh-btn" @click="openJobInMonitoring('')">
+          Buka Halaman Monitoring Service ↗
         </button>
         <button type="button" class="sla-close-btn" @click="showOverSlaModal = false">
           Tutup

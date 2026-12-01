@@ -210,6 +210,7 @@ const PAGE_PRIMARY_MAP: Record<string, string[]> = {
   "/customer-service/sparepart-request": ["sparepartRequests", "customers", "products"],
   "/customer-service/maintenance": ["serviceReports", "customers", "technicians", "units"],
   "/customer-service/copier-reports": ["serviceReports", "customers", "technicians", "units"],
+  "/customer-service/monitoring-service": ["jobOrders", "serviceReports", "serviceRequests", "deliveryOrders"],
   "/customer-service/standalone-service-history": ["deliveryOrders", "jobOrders", "customers", "technicians"],
   "/customer-service/surveys": ["customers", "technicians"],
   "/accounting/sparepart-requests": ["sparepartRequests", "purchaseOrders", "customers"],
