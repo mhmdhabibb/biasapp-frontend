@@ -34,7 +34,7 @@ const toast = useToast();
 const { can } = usePermission();
 const route = useRoute();
 const router = useRouter();
-const { ensureResourcesLoaded, prefetchResourcesForPath } = useMasterStore();
+const { refreshOnly, prefetchResourcesForPath } = useMasterStore();
 const {
   customers,
   units,
@@ -93,6 +93,7 @@ watch(() => route.query.tab, (tab) => {
 
 watch(listTab, (t) => {
   visitedTabs.add(t);
+  warmServiceTab(t);
 });
 
 const TAB_PREFETCH_PATH: Partial<Record<ServiceListTab, string>> = {
@@ -954,6 +955,7 @@ const assignForm = reactive({
 });
 
 function openAssign(row: any) {
+  void refreshOnly(["jobOrders", "technicians"], false);
   assigningRequest.value = row;
   const existingJob = findJobOrderForRequest(row.id);
   assignForm.technician_id = existingJob?.technician_id ? String(existingJob.technician_id) : "";
@@ -1115,6 +1117,7 @@ async function handleTriggerServiceType(nextType: ServiceTypeTriggerValue) {
 }
 
 function openDetail(row: any) {
+  void refreshOnly(["jobOrders", "serviceReports"], false);
   selectedRequest.value = row;
   showRequestDetailModal.value = true;
 }
@@ -1139,6 +1142,25 @@ async function ensureFormData() {
   if (!warrantiesLoaded.value) {
     loads.push(fetchWarranties().then(() => { warrantiesLoaded.value = true; }));
   }
+  loads.push(
+    refreshOnly(
+      [
+        "customers",
+        "units",
+        "products",
+        "sales",
+        "brands",
+        "deliveryOrders",
+        "jobOrders",
+        "serviceReports",
+        "contractItems",
+        "rents",
+        "unitTypes",
+        "technicians",
+      ],
+      false,
+    ),
+  );
   if (loads.length > 0) await Promise.all(loads);
 }
 
@@ -1150,8 +1172,8 @@ onMounted(async () => {
   } finally {
     isLoading.value = false;
   }
-  // Load supporting master data (technicians/customers/units) for assign/detail modals.
-  void ensureResourcesLoaded(route.path);
+  // Keep the table request first; its lookup data loads only after the list request.
+  void refreshOnly(["jobOrders"], false);
   srTimer = setInterval(silentRefresh, 30000);
   window.addEventListener("focus", silentRefresh);
   window.addEventListener("bias:data-mutated", silentRefresh);

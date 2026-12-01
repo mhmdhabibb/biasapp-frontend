@@ -1024,6 +1024,7 @@ const saleItems = ref<
     qty: number;
     unit_price: number;
     is_computer: boolean;
+    is_first_installation?: boolean;
     specs: {
       cpu: string;
       ram: string;
@@ -1036,6 +1037,12 @@ const saleItems = ref<
     description: string;
   }[]
 >([]);
+
+const customerTypeLabel = computed(() =>
+  saleItems.value.some((item) => item.is_first_installation)
+    ? "First Installation"
+    : "Sales",
+);
 
 const form = reactive({
   sale_no: "",
@@ -1557,6 +1564,7 @@ function openEdit(item: any) {
         is_computer: si.unit_id
           ? !!findUnit(si.unit_id)?.is_computer
           : !!findProduct(si.product_id)?.is_computer,
+        is_first_installation: !!si.is_first_installation,
         specs: parsedSpecs,
         description: si.description || "",
       };
@@ -2504,15 +2512,15 @@ function printReceipt(item: any, existingWindow?: Window | null) {
           <label for="sale-customer-category" class="form-label">Customer Type</label>
           <input
             id="sale-customer-category"
-            value="Sales"
+            :value="customerTypeLabel"
             type="text"
             class="form-input"
             readonly
             disabled
-            title="Otomatis mengikuti transaksi Sales yang dibuat"
+            title="Otomatis mengikuti jenis transaksi yang dibuat"
           />
           <span class="form-hint" style="font-size: 11px; color: var(--color-text-muted);">
-            Otomatis mengikuti jenis transaksi yang dibuat (Sales).
+            Otomatis mengikuti jenis transaksi yang dibuat ({{ customerTypeLabel }}).
           </span>
         </div>
         <div class="form-row">

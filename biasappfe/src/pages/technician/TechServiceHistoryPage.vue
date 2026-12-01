@@ -201,6 +201,13 @@ function getServiceTypeLabel(type: string) {
   return SERVICE_TYPE_LABELS[type] || type || '-'
 }
 
+function getHistoryTypeLabel(job: any): string {
+  const isFirstInstallation =
+    /^first installation\b/i.test(String(job?.remarks || '')) ||
+    /^first installation\b/i.test(String(job?.project_name || ''))
+  return isFirstInstallation ? 'First Installation' : getServiceTypeLabel(job?.service_type)
+}
+
 function getCustomerName(id: number | null) {
   return findCustomer(id as any)?.company_name || '-'
 }
@@ -233,7 +240,7 @@ async function exportToPdf() {
     html += `<td>${formatCompletionDate(job)}</td>`
     html += `<td>${getCustomerName(job.customer_id)}</td>`
     html += `<td>${getUnitName(job.unit_id)}</td>`
-    html += `<td>${getServiceTypeLabel(job.service_type)}</td>`
+    html += `<td>${getHistoryTypeLabel(job)}</td>`
     html += `<td>${job.machine_problem || '-'}</td>`
     html += `<td>${job.repair_action || '-'}</td>`
     html += `<td>${getTechName(job.technician_id)}</td>`
@@ -265,7 +272,7 @@ async function exportToExcel() {
     'Completion Date': formatCompletionDate(job),
     'Customer': getCustomerName(job.customer_id),
     'Unit & SN': getUnitName(job.unit_id),
-    'Service Type': getServiceTypeLabel(job.service_type),
+    'Service Type': getHistoryTypeLabel(job),
     'Problem': job.machine_problem || '-',
     'Repair Action': job.repair_action || '-',
     'Technician': getTechName(job.technician_id)
@@ -366,7 +373,7 @@ async function exportToExcel() {
               <td>{{ getUnitName(job.unit_id) }}</td>
               <td>
                 <span class="badge" :class="job.service_type === 'maintenance' ? 'badge-info' : job.service_type === 'meter_reading' ? 'badge-secondary' : 'badge-primary'">
-                  {{ getServiceTypeLabel(job.service_type) }}
+                  {{ getHistoryTypeLabel(job) }}
                 </span>
               </td>
               <td>
@@ -413,7 +420,7 @@ async function exportToExcel() {
           <div class="m-history-header">
             <span class="m-history-date font-bold">{{ formatCompletionDate(job) }}</span>
             <span class="badge" :class="job.service_type === 'maintenance' ? 'badge-info' : job.service_type === 'meter_reading' ? 'badge-secondary' : 'badge-primary'">
-              {{ getServiceTypeLabel(job.service_type) }}
+              {{ getHistoryTypeLabel(job) }}
             </span>
           </div>
 

@@ -130,6 +130,7 @@ const printTypeOptions = [
 
 // Tab: service reports | delivery history | sparepart requests | first installation
 const activeTab = ref<'service' | 'delivery' | 'sparepart' | 'first_installation'>('service')
+const isLoadingFirstInstallations = ref(false)
 
 // Filter customer berlaku untuk semua tab (service, delivery, sparepart).
 const customerFilter = ref('')
@@ -201,7 +202,7 @@ async function silentRefresh(bypassCache = true) {
   if (hasOpenModal()) return
   if (document.visibilityState !== 'visible') return
   try {
-    await masterStore.refreshOnly(['serviceReports', 'deliveryOrders', 'sparepartRequests'], bypassCache)
+    await masterStore.refreshOnly(['serviceReports', 'deliveryOrders', 'sparepartRequests', 'sales'], bypassCache)
   } catch (err) {
     // silent background refresh
   }
@@ -809,6 +810,18 @@ const firstInstallationSales = computed(() =>
   ),
 )
 
+async function openFirstInstallationTab() {
+  activeTab.value = 'first_installation'
+  if (isLoadingFirstInstallations.value) return
+
+  isLoadingFirstInstallations.value = true
+  try {
+    await masterStore.refreshOnly(['sales'], true)
+  } finally {
+    isLoadingFirstInstallations.value = false
+  }
+}
+
 function firstInstallationItems(sale: any): any[] {
   return (sale?.sale_items || []).filter((it: any) => it.is_first_installation)
 }
@@ -1244,6 +1257,13 @@ function customerName(id: any): string {
   return c ? c.company_name || c.name || '-' : '-'
 }
 
+function getServiceTypeLabel(row: any): string {
+  const isFirstInstallation =
+    /^first installation\b/i.test(String(row?.remarks || '')) ||
+    /^first installation\b/i.test(String(row?.project_name || ''))
+  return isFirstInstallation ? 'First Installation' : String(row?.service_type || '-')
+}
+
 function contractNo(id: any): string {
   const ci = findContractItem(id)
   return ci ? ci.contract_no : '-'
@@ -1415,8 +1435,8 @@ function printTable() {
       <button class="btn btn-sm" :class="activeTab === 'sparepart' ? 'btn-primary' : 'btn-outline'" @click="activeTab = 'sparepart'">
         Sparepart Requests ({{ filteredSparepartRequests.length }})
       </button>
-      <button class="btn btn-sm" :class="activeTab === 'first_installation' ? 'btn-primary' : 'btn-outline'" @click="activeTab = 'first_installation'">
-        First Installation ({{ firstInstallationSales.length }})
+      <button class="btn btn-sm" :class="activeTab === 'first_installation' ? 'btn-primary' : 'btn-outline'" @click="openFirstInstallationTab">
+        First Installation ({{ isLoadingFirstInstallations ? 'Loading...' : firstInstallationSales.length }})
       </button>
     </div>
     <DataTable v-if="activeTab === 'service'" :columns="columns" :data="serviceOnlyReports" search-placeholder="Search service reports..." :initial-search="initialSearchQuery" @edit="openEdit" @delete="openDelete">
@@ -1433,8 +1453,8 @@ function printTable() {
         <span style="font-weight: 500;">{{ getSrUnitName(row) }}</span>
       </template>
       <template #cell-contract_item_id="{ value }">{{ contractNo(value as any) }}</template>
-      <template #cell-service_type="{ value }">
-        <span style="text-transform: capitalize; font-weight: 500;">{{ value || '-' }}</span>
+      <template #cell-service_type="{ row }">
+        <span style="text-transform: capitalize; font-weight: 500;">{{ getServiceTypeLabel(row) }}</span>
       </template>
       <template #cell-technician_id="{ value, row }">
         {{ row?.technician?.user?.name || row?.technician?.name || row?.technician_name || row?.technician_name_technical || technicianName(value) }}
@@ -1609,7 +1629,7 @@ function printTable() {
       </template>
     </DataTable>
 
-    <DataTable v-if="activeTab === 'first_installation'" :columns="firstInstallationColumns" :data="firstInstallationSales" search-placeholder="Search first installation...">
+    <DataTable v-if="activeTab === 'first_installation'" :columns="firstInstallationColumns" :data="firstInstallationSales" :loading="isLoadingFirstInstallations" search-placeholder="Search first installation...">
       <template #cell-sale_no="{ value }">
         <span class="do-link">{{ value }}</span>
       </template>
