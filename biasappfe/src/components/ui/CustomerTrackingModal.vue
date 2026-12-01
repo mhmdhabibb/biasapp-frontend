@@ -8,6 +8,10 @@ import type {
 } from "@/types";
 import { buildClientFallbackTracking } from "@/utils/customerTrackingFallback";
 import { formatDateDDMMYYYY } from "@/utils/format";
+import { api } from "@/services/api";
+import { hasDeliveryHistory } from "@/utils/printDeliveryHistory";
+import { getDeliveryOrderHtml } from "@/utils/printDeliveryOrder";
+import { getServiceReportFormHtml } from "@/utils/printReport";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
@@ -50,6 +54,211 @@ const relationFilter = ref<
 const searchText = ref("");
 const selectedServiceCustomerId = ref("");
 const serviceSearchText = ref("");
+type TrackingReportOption = {
+  id: "delivery-order" | "service-history" | "technical-report" | "copier-report";
+  label: string;
+};
+const showReportPicker = ref(false);
+const reportActivity = ref<TrackedActivityItem | null>(null);
+const reportData = ref<any>(null);
+const reportOptions = ref<TrackingReportOption[]>([]);
+const isLoadingReportOptions = ref(false);
+const reportPickerError = ref("");
+const showReportPreview = ref(false);
+const reportPreviewTitle = ref("");
+const reportPreviewHtml = ref("");
+const reportPreviewError = ref("");
+const isLoadingReportPreview = ref(false);
+const isReportPreviewReady = ref(false);
+const reportPreviewFrame = ref<HTMLIFrameElement | null>(null);
+
+function unwrapApiResponse(response: any): any {
+  return response?.data?.data ?? response?.data ?? response;
+}
+
+function dedupeDeliveryOrderItems(data: any): any {
+  if (!Array.isArray(data?.delivery_order_items)) return data;
+  const seenIds = new Set<string>();
+  const items = data.delivery_order_items.filter((item: any) => {
+    const id = String(item?.id || "");
+    if (!id) return true;
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    return true;
+  });
+  return { ...data, delivery_order_items: items };
+}
+
+function selectedProductHistoryData(data: any): any {
+  const targetId = String(props.item?.id || "");
+  const targetField = props.targetKind === "unit" ? "unit_id" : "product_id";
+  const matchingItems = (data?.delivery_order_items || []).filter(
+    (item: any) => String(item?.[targetField] || "") === targetId,
+  );
+  if (!targetId || matchingItems.length === 0) {
+    throw new Error("Service History untuk produk yang dipilih tidak ditemukan.");
+  }
+
+  const selectedItem =
+    matchingItems.length === 1
+      ? matchingItems[0]
+      : {
+          ...matchingItems[0],
+          qty: matchingItems.reduce(
+            (total: number, item: any) => total + (Number(item.qty) || 1),
+            0,
+          ),
+          serial_no:
+            Array.from(
+              new Set(
+                matchingItems
+                  .map((item: any) => String(item.serial_no || "").trim())
+                  .filter(Boolean),
+              ),
+            ).join(", ") || matchingItems[0].serial_no,
+        };
+
+  return {
+    ...data,
+    unit_id: selectedItem.unit_id || null,
+    unit: selectedItem.unit || null,
+    delivery_order_items: [selectedItem],
+  };
+}
+
+async function openReportPicker(activity: TrackedActivityItem) {
+  reportActivity.value = activity;
+  reportData.value = null;
+  reportOptions.value = [];
+  reportPickerError.value = "";
+  showReportPicker.value = true;
+  isLoadingReportOptions.value = true;
+
+  try {
+    const endpoint =
+      activity.relation_type === "delivery_order"
+        ? "delivery-orders"
+        : activity.relation_type === "service_report"
+          ? "service-reports"
+          : "";
+    if (!endpoint || !activity.record_id) {
+      throw new Error("Data report tidak tersedia untuk aktivitas ini.");
+    }
+
+    const response = await api.get(
+      `/${endpoint}/${encodeURIComponent(activity.record_id)}`,
+      true,
+      false,
+    );
+    let data = unwrapApiResponse(response);
+    if (!data?.id) {
+      throw new Error("Detail report tidak ditemukan.");
+    }
+    if (activity.relation_type === "delivery_order") {
+      data = dedupeDeliveryOrderItems(data);
+    }
+    reportData.value = data;
+
+    if (activity.relation_type === "delivery_order") {
+      reportOptions.value = [
+        ...(hasDeliveryHistory(data)
+          ? [{ id: "service-history" as const, label: "Service History" }]
+          : []),
+        { id: "delivery-order", label: "Delivery Order" },
+      ];
+    } else {
+      const isCopier =
+        data.unit?.is_copier ||
+        data.is_copier ||
+        String(data.service_type || "").toLowerCase() === "copier" ||
+        /copier/i.test(String(data.unit?.model || data.project_name || ""));
+      reportOptions.value = [
+        { id: "service-history", label: "Service History" },
+        { id: "technical-report", label: "Technical Report" },
+        ...(isCopier
+          ? [{ id: "copier-report" as const, label: "Copier Report" }]
+          : []),
+      ];
+    }
+  } catch (error: any) {
+    reportPickerError.value =
+      error?.message || "Gagal memuat pilihan report.";
+  } finally {
+    isLoadingReportOptions.value = false;
+  }
+}
+
+async function openReportPreview(option: TrackingReportOption) {
+  if (!reportData.value) return;
+  showReportPicker.value = false;
+  showReportPreview.value = true;
+  isLoadingReportPreview.value = true;
+  isReportPreviewReady.value = false;
+  reportPreviewError.value = "";
+  reportPreviewHtml.value = "";
+  const selectedProduct =
+    option.id === "service-history" &&
+    reportActivity.value?.relation_type === "delivery_order"
+      ? ` - ${props.displayTitle || ""}${props.codeValue ? ` (${props.codeValue})` : ""}`
+      : "";
+  reportPreviewTitle.value = `${option.label} - ${reportActivity.value?.ref_no || ""}${selectedProduct}`;
+
+  try {
+    if (option.id === "delivery-order") {
+      const result = await getDeliveryOrderHtml(reportData.value, false);
+      reportPreviewHtml.value = result.html;
+    } else {
+      const reportType =
+        option.id === "technical-report"
+          ? "technical"
+          : option.id === "copier-report"
+            ? "copier"
+            : "history";
+      const sourceData =
+        option.id === "service-history" &&
+        reportActivity.value?.relation_type === "delivery_order"
+            ? selectedProductHistoryData(reportData.value)
+            : reportData.value;
+      reportPreviewHtml.value = getServiceReportFormHtml(
+        sourceData,
+        reportType,
+      );
+    }
+    if (!reportPreviewHtml.value) {
+      throw new Error("Dokumen report kosong dan tidak dapat ditampilkan.");
+    }
+  } catch (error: any) {
+    reportPreviewError.value =
+      error?.message || "Gagal membuat preview report.";
+  } finally {
+    isLoadingReportPreview.value = false;
+  }
+}
+
+function returnToReportOptions() {
+  showReportPreview.value = false;
+  reportPreviewHtml.value = "";
+  reportPreviewError.value = "";
+  showReportPicker.value = true;
+}
+
+function closeReportDialogs() {
+  showReportPicker.value = false;
+  showReportPreview.value = false;
+  reportActivity.value = null;
+  reportData.value = null;
+  reportOptions.value = [];
+  reportPreviewHtml.value = "";
+  reportPickerError.value = "";
+  reportPreviewError.value = "";
+}
+
+function printReportPreview() {
+  const frameWindow = reportPreviewFrame.value?.contentWindow;
+  if (!frameWindow || !isReportPreviewReady.value) return;
+  frameWindow.focus();
+  frameWindow.print();
+}
 
 async function fetchTracking() {
   if (!props.item?.id) return;
@@ -848,11 +1057,12 @@ const isComputerItem = computed(() => {
                     <th style="width: 185px">Aktivitas &amp; No. Ref</th>
                     <th>Detail / Keterangan</th>
                     <th style="width: 110px">Status</th>
+                    <th style="width: 58px">Lihat</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-if="filteredActivities.length === 0">
-                    <td colspan="5" class="empty-row">
+                    <td colspan="6" class="empty-row">
                       Tidak ada aktivitas yang cocok dengan filter.
                     </td>
                   </tr>
@@ -923,6 +1133,32 @@ const isComputerItem = computed(() => {
                       >
                         {{ formatStatusLabel(act.status) }}
                       </span>
+                    </td>
+                    <td class="tracking-action-cell">
+                      <button
+                        v-if="act.relation_type === 'service_report' || act.relation_type === 'delivery_order'"
+                        type="button"
+                        class="tracking-view-button"
+                        :aria-label="`Lihat report ${act.ref_no || ''}`"
+                        title="Lihat report"
+                        @click="openReportPicker(act)"
+                      >
+                        <svg
+                          width="17"
+                          height="17"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </button>
+                      <span v-else class="sub-muted">-</span>
                     </td>
                   </tr>
                 </tbody>
@@ -1239,6 +1475,144 @@ const isComputerItem = computed(() => {
       </button>
     </template>
   </FormModal>
+
+  <Teleport to="body">
+    <div
+      v-if="showReportPicker"
+      class="tracking-report-overlay"
+      @mousedown.self="closeReportDialogs"
+    >
+      <section
+        class="tracking-report-dialog tracking-report-picker"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tracking-report-picker-title"
+      >
+        <header class="tracking-report-header">
+          <div>
+            <h3 id="tracking-report-picker-title">Pilih Report</h3>
+            <p>{{ reportActivity?.ref_no || "Dokumen terkait" }}</p>
+          </div>
+          <button
+            type="button"
+            class="tracking-report-close"
+            aria-label="Tutup"
+            @click="closeReportDialogs"
+          >
+            &times;
+          </button>
+        </header>
+
+        <div v-if="isLoadingReportOptions" class="tracking-report-state">
+          Memuat report yang tersedia...
+        </div>
+        <div v-else-if="reportPickerError" class="tracking-report-state tracking-report-error">
+          <p>{{ reportPickerError }}</p>
+          <button
+            v-if="reportActivity"
+            type="button"
+            class="btn btn-outline btn-sm"
+            @click="openReportPicker(reportActivity)"
+          >
+            Coba lagi
+          </button>
+        </div>
+        <div v-else-if="reportOptions.length" class="tracking-report-options">
+          <button
+            v-for="option in reportOptions"
+            :key="option.id"
+            type="button"
+            class="tracking-report-option"
+            @click="openReportPreview(option)"
+          >
+            <span class="tracking-report-option-icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+                <path d="M8 13h8M8 17h8" />
+              </svg>
+            </span>
+            <span>{{ option.label }}</span>
+            <span class="tracking-report-option-arrow" aria-hidden="true">&rsaquo;</span>
+          </button>
+        </div>
+        <div v-else class="tracking-report-state">
+          Tidak ada report yang tersedia untuk aktivitas ini.
+        </div>
+      </section>
+    </div>
+
+    <div
+      v-if="showReportPreview"
+      class="tracking-report-overlay tracking-report-preview-overlay"
+      @mousedown.self="closeReportDialogs"
+    >
+      <section
+        class="tracking-report-dialog tracking-report-preview"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tracking-report-preview-title"
+      >
+        <header class="tracking-report-header">
+          <div>
+            <h3 id="tracking-report-preview-title">{{ reportPreviewTitle }}</h3>
+            <p>Preview dokumen</p>
+          </div>
+          <div class="tracking-report-toolbar">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              @click="returnToReportOptions"
+            >
+              Kembali
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="isLoadingReportPreview || !isReportPreviewReady"
+              @click="printReportPreview"
+            >
+              Print
+            </button>
+            <button
+              type="button"
+              class="tracking-report-close"
+              aria-label="Tutup"
+              @click="closeReportDialogs"
+            >
+              &times;
+            </button>
+          </div>
+        </header>
+
+        <div v-if="isLoadingReportPreview" class="tracking-report-state">
+          Menyiapkan preview...
+        </div>
+        <div v-else-if="reportPreviewError" class="tracking-report-state tracking-report-error">
+          {{ reportPreviewError }}
+        </div>
+        <iframe
+          v-else
+          ref="reportPreviewFrame"
+          class="tracking-report-frame"
+          :title="reportPreviewTitle"
+          :srcdoc="reportPreviewHtml"
+          sandbox="allow-same-origin allow-modals"
+          @load="isReportPreviewReady = true"
+        />
+      </section>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -1620,6 +1994,149 @@ const isComputerItem = computed(() => {
 .tracking-table tbody tr:last-child td {
   border-bottom: none;
 }
+.tracking-action-cell {
+  text-align: center;
+  white-space: nowrap;
+}
+.tracking-view-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--color-primary, #2563eb);
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border-light, #e2e8f0);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.tracking-view-button:hover {
+  background: var(--color-background-soft, #eff6ff);
+  border-color: var(--color-primary, #2563eb);
+}
+.tracking-report-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 310;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(15, 23, 42, 0.62);
+}
+.tracking-report-preview-overlay {
+  z-index: 320;
+}
+.tracking-report-dialog {
+  width: min(100%, 460px);
+  max-height: min(90vh, 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--color-text, #1e293b);
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border-light, #e2e8f0);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.3);
+}
+.tracking-report-preview {
+  width: min(100%, 1080px);
+  height: min(92vh, 900px);
+  max-height: 92vh;
+}
+.tracking-report-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--color-border-light, #e2e8f0);
+}
+.tracking-report-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.tracking-report-header p {
+  margin: 4px 0 0;
+  color: var(--color-text-muted, #64748b);
+  font-size: 12px;
+}
+.tracking-report-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--color-text-muted, #64748b);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 24px;
+  cursor: pointer;
+}
+.tracking-report-close:hover {
+  color: var(--color-text, #1e293b);
+  background: var(--color-background-soft, #f1f5f9);
+}
+.tracking-report-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  overflow-y: auto;
+}
+.tracking-report-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  color: var(--color-text, #1e293b);
+  text-align: left;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border-light, #e2e8f0);
+  border-radius: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tracking-report-option:hover {
+  background: var(--color-background-soft, #f8fafc);
+  border-color: var(--color-primary, #2563eb);
+}
+.tracking-report-option-icon {
+  display: inline-flex;
+  color: var(--color-primary, #2563eb);
+}
+.tracking-report-option-arrow {
+  margin-left: auto;
+  color: var(--color-text-muted, #64748b);
+  font-size: 24px;
+  line-height: 1;
+}
+.tracking-report-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tracking-report-state {
+  padding: 28px 20px;
+  color: var(--color-text-secondary, #475569);
+  text-align: center;
+  font-size: 13px;
+}
+.tracking-report-error {
+  color: var(--color-danger, #b91c1c);
+}
+.tracking-report-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #e2e8f0;
+}
 .service-customer-row {
   cursor: pointer;
 }
@@ -1794,5 +2311,22 @@ const isComputerItem = computed(() => {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
+}
+@media (max-width: 640px) {
+  .tracking-report-overlay {
+    padding: 8px;
+  }
+  .tracking-report-preview {
+    height: 94vh;
+    max-height: 94vh;
+  }
+  .tracking-report-header {
+    align-items: flex-start;
+    padding: 12px;
+  }
+  .tracking-report-toolbar {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 </style>

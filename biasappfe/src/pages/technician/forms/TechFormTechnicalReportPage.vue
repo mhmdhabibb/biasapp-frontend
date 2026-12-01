@@ -656,7 +656,11 @@ async function saveForm() {
                   <span class="text-xs text-muted">Tanda tangan digital</span>
                 </div>
                 <div v-if="isLeadTech" class="sig-pad-box">
-                  <SignaturePad v-model="form.technician_signature" height="150px" />
+                  <SignaturePad
+                    v-model="form.technician_signature"
+                    height="150px"
+                    :allow-image-upload="isLeadTech"
+                  />
                 </div>
                 <div v-else style="padding: 14px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; font-size: 12px; color: #475569;">
                   🔒 Anda ditugaskan sebagai <strong>Anggota Teknisi</strong>. Tanda tangan teknisi hanya dapat diberikan oleh <strong>Kepala Teknisi</strong>.

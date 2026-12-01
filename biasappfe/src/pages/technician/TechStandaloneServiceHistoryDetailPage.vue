@@ -1106,7 +1106,11 @@ onMounted(async () => {
           </div>
           <label class="form-label mt-sm">Technician Signature <span v-if="isLeadTech" class="text-danger">*</span></label>
           <div v-if="isLeadTech" :style="{ pointerEvents: isEditable ? 'auto' : 'none' }">
-            <SignaturePad v-model="form.technician_signature" height="150px" />
+            <SignaturePad
+              v-model="form.technician_signature"
+              height="150px"
+              :allow-image-upload="isLeadTech"
+            />
           </div>
           <div v-else>
             <div v-if="form.technician_signature" style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px; text-align: center; background: #fff;">

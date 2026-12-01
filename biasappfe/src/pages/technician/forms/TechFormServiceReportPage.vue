@@ -501,7 +501,12 @@ async function saveSignatures() {
               <label class="form-label">Technician Name</label>
               <input v-model="form.technician_name" type="text" class="form-input" readonly disabled>
               <label class="form-label mt-sm">Technician Signature <span v-if="isLeadTech" class="text-danger">*</span></label>
-              <SignaturePad v-if="isLeadTech" v-model="form.technician_signature" height="180px" />
+              <SignaturePad
+                v-if="isLeadTech"
+                v-model="form.technician_signature"
+                height="180px"
+                :allow-image-upload="isLeadTech"
+              />
               <div v-else style="padding: 14px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; font-size: 12px; color: #475569;">
                 🔒 Anda ditugaskan sebagai <strong>Anggota Teknisi</strong>. Tanda tangan teknisi hanya dapat diberikan oleh <strong>Kepala Teknisi</strong>.
               </div>

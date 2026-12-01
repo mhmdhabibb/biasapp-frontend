@@ -5,6 +5,8 @@ const props = defineProps<{
   modelValue?: string;
   width?: string;
   height?: string;
+  allowImageUpload?: boolean;
+  disabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -13,6 +15,7 @@ const emit = defineEmits<{
 
 const wrapperRef = ref<HTMLDivElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+const imageUploadError = ref("");
 
 let ctx: CanvasRenderingContext2D | null = null;
 let isDrawing = false;
@@ -177,7 +180,69 @@ function clear() {
   if (!ctx || !canvasRef.value) return;
   ctx.clearRect(0, 0, canvasW, canvasH);
   lastEmitted = "";
+  imageUploadError.value = "";
   emit("update:modelValue", "");
+}
+
+function handleImageUpload(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+
+  imageUploadError.value = "";
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    imageUploadError.value = "Pilih file gambar PNG, JPG, atau WEBP.";
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    imageUploadError.value = "Ukuran gambar maksimal 5 MB.";
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onerror = () => {
+    imageUploadError.value = "Gambar tidak dapat dibaca.";
+  };
+  reader.onload = () => {
+    const image = new Image();
+    image.onerror = () => {
+      imageUploadError.value = "File gambar tidak valid.";
+    };
+    image.onload = () => {
+      if (!ctx) setup();
+      if (!ctx) {
+        imageUploadError.value = "Area tanda tangan belum siap.";
+        return;
+      }
+
+      ctx.clearRect(0, 0, canvasW, canvasH);
+      const aspect = (image.width || 1) / (image.height || 1);
+      let drawWidth = canvasW * 0.85;
+      let drawHeight = drawWidth / aspect;
+      if (drawHeight > canvasH * 0.85) {
+        drawHeight = canvasH * 0.85;
+        drawWidth = drawHeight * aspect;
+      }
+      ctx.drawImage(
+        image,
+        (canvasW - drawWidth) / 2,
+        (canvasH - drawHeight) / 2,
+        drawWidth,
+        drawHeight,
+      );
+
+      const uploadedSignature = getTrimmedDataUrl();
+      if (!uploadedSignature) {
+        imageUploadError.value = "Gambar tidak berisi tanda tangan yang terlihat.";
+        return;
+      }
+      lastEmitted = uploadedSignature;
+      emit("update:modelValue", uploadedSignature);
+    };
+    image.src = String(reader.result || "");
+  };
+  reader.readAsDataURL(file);
 }
 
 // When parent resets the form (modelValue becomes '' or new value), sync canvas
@@ -217,29 +282,62 @@ onUnmounted(() => ro?.disconnect());
 </script>
 
 <template>
-  <div
-    ref="wrapperRef"
-    class="sig-wrap"
-    :style="{ height: props.height || '160px', width: props.width || '100%' }"
-  >
-    <canvas
-      ref="canvasRef"
-      class="sig-canvas"
-      @mousedown="onDown"
-      @mousemove="onMove"
-      @mouseup="onUp"
-      @mouseleave="onUp"
-      @touchstart="onDown"
-      @touchmove="onMove"
-      @touchend="onUp"
-    />
-    <button type="button" class="sig-clear" @click.prevent="clear">
-      Clear
-    </button>
+  <div class="sig-field">
+    <div
+      ref="wrapperRef"
+      class="sig-wrap"
+      :class="{ 'sig-wrap--disabled': props.disabled }"
+      :style="{ height: props.height || '160px', width: props.width || '100%' }"
+    >
+      <canvas
+        ref="canvasRef"
+        class="sig-canvas"
+        @mousedown="onDown"
+        @mousemove="onMove"
+        @mouseup="onUp"
+        @mouseleave="onUp"
+        @touchstart="onDown"
+        @touchmove="onMove"
+        @touchend="onUp"
+      />
+      <button
+        type="button"
+        class="sig-clear"
+        :disabled="props.disabled"
+        @click.prevent="clear"
+      >
+        Clear
+      </button>
+    </div>
+    <div v-if="props.allowImageUpload" class="sig-upload-row">
+      <label class="sig-upload-button" :class="{ 'sig-upload-button--disabled': props.disabled }">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        Upload gambar tanda tangan
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          :disabled="props.disabled"
+          @change="handleImageUpload"
+        />
+      </label>
+      <span class="sig-upload-hint">PNG, JPG, atau WEBP · Maks. 5 MB</span>
+    </div>
+    <p v-if="imageUploadError" class="sig-upload-error" role="alert">
+      {{ imageUploadError }}
+    </p>
   </div>
 </template>
 
 <style scoped>
+.sig-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .sig-wrap {
   position: relative;
   background: #fff;
@@ -247,6 +345,10 @@ onUnmounted(() => ro?.disconnect());
   border-radius: 8px;
   overflow: hidden;
   display: block;
+}
+.sig-wrap--disabled {
+  pointer-events: none;
+  opacity: 0.85;
 }
 
 .sig-canvas {
@@ -273,6 +375,47 @@ onUnmounted(() => ro?.disconnect());
 .sig-clear:hover {
   border-color: #ef4444;
   color: #ef4444;
+}
+.sig-clear:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.sig-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sig-upload-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  color: var(--color-primary, #2563eb);
+  border: 1px solid var(--color-border, #d1d5db);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sig-upload-button:hover {
+  background: var(--color-background-soft, #f8fafc);
+}
+.sig-upload-button input {
+  display: none;
+}
+.sig-upload-button--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.sig-upload-hint,
+.sig-upload-error {
+  margin: 0;
+  color: var(--color-text-muted, #64748b);
+  font-size: 11px;
+}
+.sig-upload-error {
+  color: var(--color-danger, #b91c1c);
 }
 .sig-disabled { pointer-events: none; opacity: 0.85; }
 </style>

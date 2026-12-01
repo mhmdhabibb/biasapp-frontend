@@ -690,7 +690,11 @@ async function completeJob() {
                 <label class="form-label">Technician Name</label>
                 <input v-model="form.technician_name" type="text" class="form-input" readonly disabled />
                 <label class="form-label mt-sm">Technician Signature <span class="text-danger">*</span></label>
-                <SignaturePad v-model="form.technician_signature" height="150px" />
+                <SignaturePad
+                  v-model="form.technician_signature"
+                  height="150px"
+                  allow-image-upload
+                />
               </div>
             </div>
             <div v-else class="mf-sig-grid">
