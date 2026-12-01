@@ -49,7 +49,7 @@ function isTargetSuperadmin(row: any): boolean {
 
 function roleBadgeClass(role: string | null | undefined): string {
   const r = String(role || '').toLowerCase()
-  if (r.includes('superadmin')) return 'badge-danger'
+  if (r.includes('superadmin')) return 'badge-neutral'
   if (r === 'admin' || r.includes('admin')) return 'badge-warning'
   if (r.includes('technician') || r.includes('teknisi')) return 'badge-info'
   if (r.includes('accounting') || r.includes('finance') || r.includes('keuangan')) return 'badge-success'
@@ -113,10 +113,12 @@ async function fetchData() {
     
     roles.value = resRoles.data
     
-    data.value = resUsers.data.map((u: any) => ({
-      ...u,
-      role_name: u.role?.name || roles.value.find((r: any) => r.id === u.role_id)?.name
-    }))
+    data.value = resUsers.data
+      .map((u: any) => ({
+        ...u,
+        role_name: u.role?.name || roles.value.find((r: any) => r.id === u.role_id)?.name
+      }))
+      .filter((u: any) => String(u.role_name || '').trim().toLowerCase() !== 'superadmin')
   } catch (error) {
     console.error('Failed to fetch data:', error)
     toast.error('Failed to fetch user data: ' + ((error as any).message || 'Error'))
