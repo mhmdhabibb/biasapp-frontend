@@ -191,6 +191,7 @@ function hasOpenModal(): boolean {
     showConfirm.value ||
     showCreatePOModal.value ||
     showSrDetail.value ||
+    showSprDetail.value ||
     showDoDetail.value ||
     printModalOpen.value
   )
@@ -314,6 +315,35 @@ function sprTechName(row: any): string {
     row?.service_report?.technician ||
     (srTechId ? findTechnician(srTechId as any) : null)
   return name(srTech) || '-'
+}
+
+// Detail pengajuan sparepart: alasan/notes dari teknisi perlu bisa dilihat CS/Accounting.
+const showSprDetail = ref(false)
+const sprDetailItem = ref<any>(null)
+const isLoadingSprDetail = ref(false)
+
+async function openSprDetail(row: any) {
+  sprDetailItem.value = row
+  showSprDetail.value = true
+  isLoadingSprDetail.value = true
+  try {
+    const res: any = await api.get(`/service-spareparts/${row.id}`)
+    sprDetailItem.value = res.data?.data ?? res.data ?? row
+  } catch (err) {
+    // Tetap pakai data dari daftar jika detail gagal dimuat.
+  } finally {
+    isLoadingSprDetail.value = false
+  }
+}
+
+function sprReason(row: any): string {
+  return String(
+    row?.notes ||
+      row?.reason ||
+      row?.description ||
+      row?.service_report?.remarks ||
+      '',
+  ).trim() || 'Tidak ada alasan yang dicatat teknisi.'
 }
 
 // Create PO modal: CS must fill reason + installation date before PO is created.
@@ -1513,6 +1543,18 @@ function printTable() {
       </template>
       <template #cell-actions="{ row }">
         <div style="display: flex; align-items: center; gap: 8px;">
+          <button
+            v-if="can('service_sparepart:read')"
+            class="action-btn"
+            title="Detail Pengajuan (Alasan Teknisi)"
+            @click="openSprDetail(row)"
+            style="color: var(--color-info); border-color: transparent;"
+          >
+            <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
           <button v-if="row.status === 'pending' && can('purchase_order:create')" class="action-btn btn-icon-only"
             :class="{ 'is-processing': creatingId === row.id }"
             :disabled="creatingId !== null"
@@ -1748,6 +1790,62 @@ function printTable() {
           Print Report
         </button>
         <button type="button" class="btn btn-outline" @click="showSrDetail = false">Close</button>
+      </template>
+    </FormModal>
+
+    <!-- Sparepart Request Detail Modal (alasan pengajuan teknisi) -->
+    <FormModal :open="showSprDetail" :title="sprDetailItem ? `Detail ${sprDetailItem.request_no || 'Pengajuan Sparepart'}` : 'Detail Pengajuan Sparepart'" max-width="600px" @close="showSprDetail = false">
+      <div v-if="isLoadingSprDetail" class="text-center py-lg text-muted">Loading...</div>
+      <template v-else-if="sprDetailItem">
+        <div class="detail-grid">
+          <div class="detail-field">
+            <span>Request No.</span>
+            <strong>{{ sprDetailItem.request_no || '-' }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Service No</span>
+            <strong>{{ getSR(sprDetailItem) }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Customer</span>
+            <strong>{{ customerName(sparepartCustomerId(sprDetailItem)) }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Requested By</span>
+            <strong>{{ sprTechName(sprDetailItem) }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Sparepart</span>
+            <strong>{{ getProduct(sprDetailItem) }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Qty</span>
+            <strong>{{ sprDetailItem.qty || 1 }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Status</span>
+            <strong>{{ String(sprDetailItem.status || 'pending').replace('_', ' ') }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Tanggal Pengajuan</span>
+            <strong>{{ sprDetailItem.created_at ? new Date(sprDetailItem.created_at).toLocaleDateString('en-GB') : '-' }}</strong>
+          </div>
+          <div class="detail-field detail-field--wide">
+            <span>Alasan Pengajuan (Teknisi)</span>
+            <strong style="white-space: pre-wrap; font-weight: 500;">{{ sprReason(sprDetailItem) }}</strong>
+          </div>
+          <div v-if="sprDetailItem.service_report?.machine_problem" class="detail-field detail-field--wide">
+            <span>Masalah Unit di Service Report</span>
+            <strong style="white-space: pre-wrap; font-weight: 500;">{{ sprDetailItem.service_report.machine_problem }}</strong>
+          </div>
+          <div v-if="sprDetailItem.unit || sprDetailItem.unit_id" class="detail-field detail-field--wide">
+            <span>Unit</span>
+            <strong>{{ sprDetailItem.unit ? formatUnitDisplayName(sprDetailItem.unit) : (findUnit(sprDetailItem.unit_id as any)?.model || '-') }}</strong>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <button type="button" class="btn btn-outline" @click="showSprDetail = false">Close</button>
       </template>
     </FormModal>
 

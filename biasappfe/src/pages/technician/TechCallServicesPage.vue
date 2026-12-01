@@ -17,7 +17,7 @@ const router = useRouter()
 const { currentUser } = useAuth()
 const route = useRoute()
 const toast = useToast()
-const { ensureResourcesLoaded } = useMasterStore()
+const masterStore = useMasterStore()
 const {
   jobOrders,
   deliveryOrders,
@@ -29,7 +29,9 @@ const {
   findUnit,
   findBrand,
   findProduct,
-} = useMasterStore()
+  formatUnitDisplayName,
+  ensureResourcesLoaded,
+} = masterStore
 
 onMounted(() => {
   ensureResourcesLoaded(route.path)
@@ -200,7 +202,9 @@ function getJobTypeLabel(job: any): string {
 function getJobUnitDisplay(job: any): string {
   if (!job) return '-'
   if (isSurveyJob(job)) {
-    return job.survey?.recommended_model || job.survey?.unit?.model || 'Survey Lokasi'
+    return job.survey?.unit
+      ? formatUnitDisplayName(job.survey.unit)
+      : job.survey?.recommended_model || 'Survey Lokasi'
   }
 
   // If it's a delivery job or has delivery order, look up delivery items
@@ -209,7 +213,8 @@ function getJobUnitDisplay(job: any): string {
     const items = d?.delivery_order_items?.length ? d.delivery_order_items : (d?.items?.length ? d.items : [])
     if (items.length > 0) {
       const itemNames = items.map((i: any) => {
-        let name = i.unit?.model || (i.unit_id ? getUnitName(i.unit_id) : '')
+        const u = i.unit || (i.unit_id ? findUnit(i.unit_id) : null)
+        let name = u ? formatUnitDisplayName(u) : ''
         if (!name || name === '-') {
           const prod = i.product || (i.product_id ? masterStore.findProduct(i.product_id) : null)
           name = prod?.name || i.item_name || i.name || i.description || ''
@@ -229,8 +234,9 @@ function getJobUnitDisplay(job: any): string {
     }
   }
 
-  const directUnit = job.unit?.model || job.service_report?.unit?.model || job.service_request?.unit?.model
-  if (directUnit) return directUnit
+  const directUnit =
+    job.unit || job.service_report?.unit || job.service_request?.unit
+  if (directUnit) return formatUnitDisplayName(directUnit)
   const uid = jobUnitId(job)
   if (uid) {
     const uName = getUnitName(uid)
@@ -248,6 +254,14 @@ function jobUnitId(job: any) {
 }
 
 function jobRefNo(job: any): string {
+  // Nomor job yang ditampilkan mengikuti nomor Service Report bila tersedia.
+  const report =
+    job?.service_report ||
+    (job?.service_report_id
+      ? serviceReports.value.find((sr: any) => String(sr.id) === String(job.service_report_id))
+      : null)
+  if (report?.report_no) return report.report_no
+
   const isVisit =
     job.job_type === "visit" ||
     job.taskType === "visit" ||
@@ -439,7 +453,9 @@ function getCustomerName(id: number | null) {
 
 function getUnitName(unitId: number | null) {
   const u = findUnit(unitId as any)
-  return u ? u.model : '-'
+  if (!u) return '-'
+  const sn = u.serial_no || u.serial_number || ''
+  return `${formatUnitDisplayName(u)}${sn ? ` (SN: ${sn})` : ''}`
 }
 
 const filterStatusOptions = [

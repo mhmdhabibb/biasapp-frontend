@@ -38,6 +38,7 @@ const {
   sparepartRequests,
   findCustomer,
   findUnit,
+  formatUnitDisplayName,
   refresh,
 } = useMasterStore();
 
@@ -232,10 +233,47 @@ function getCustomerName(id: number | null) {
   return findCustomer(id as any)?.company_name || "-";
 }
 
-function getUnitName(unitId: string | null) {
-  if (!unitId) return "-";
-  const u = findUnit(unitId as any);
-  return u ? u.model : "-";
+function getUnitName(unitId: string | null, unitObj?: any) {
+  const u = unitObj || (unitId ? findUnit(unitId as any) : null);
+  if (!u) return "-";
+  const sn = u.serial_no || u.serial_number || "";
+  return `${formatUnitDisplayName(u)}${sn ? ` (SN: ${sn})` : ""}`;
+}
+
+function getJobServiceReport(job: any) {
+  if (!job) return null;
+  return (
+    job.service_report ||
+    (job.service_report_id
+      ? serviceReports.value.find((sr: any) => String(sr.id) === String(job.service_report_id))
+      : null) ||
+    null
+  );
+}
+
+function getDeliveryUnitLabel(job: any): string {
+  const d = job.delivery_order;
+  const items = d?.delivery_order_items || d?.items || [];
+  if (!items.length) return d?.do_number || job.job_order_no || "Delivery";
+  const names = items.map((i: any) => {
+    const u = i.unit || (i.unit_id ? findUnit(i.unit_id as any) : null);
+    const name = u ? formatUnitDisplayName(u) : i.item_name || i.name || i.model || "-";
+    return i.qty && i.qty > 1 ? `${name} (x${i.qty})` : name;
+  });
+  return names.join(", ");
+}
+
+function getJobUnitName(job: any): string {
+  if (!job) return "-";
+  if (job.job_type === "survey" || job.survey) {
+    return job.survey?.unit
+      ? getUnitName(null, job.survey.unit)
+      : job.survey?.recommended_model || "Survey Lokasi & Unit";
+  }
+  return getUnitName(
+    job.service_report?.unit_id || job.service_request?.unit_id || job.unit_id || null,
+    job.service_report?.unit || job.service_request?.unit || job.unit,
+  );
 }
 
 function goToDetail(id: number) {
@@ -244,6 +282,11 @@ function goToDetail(id: number) {
 
 function getDisplayJobNo(job: any): string {
   if (!job) return "-";
+  // Nomor yang tampil di kartu job mengikuti nomor Service Report (SR-...)
+  // bila job sudah memiliki service report, bukan nomor Job Order (JO-...).
+  const reportNo = getJobServiceReport(job)?.report_no;
+  if (reportNo) return reportNo;
+
   const isVisit =
     job.job_type === "visit" ||
     job.taskType === "visit" ||
@@ -672,20 +715,10 @@ function getDisplayJobNo(job: any): string {
                 <line x1="1" y1="9" x2="4" y2="9"></line>
                 <line x1="1" y1="14" x2="4" y2="14"></line>
               </svg>
-              <span v-if="job.job_type === 'survey' || job.survey">{{
-                job.survey?.recommended_model || job.survey?.unit?.model || "Survey Lokasi & Unit"
+              <span v-if="job.delivery_order || job.job_type === 'delivery'">{{
+                getDeliveryUnitLabel(job)
               }}</span>
-              <span v-else-if="job.delivery_order || job.job_type === 'delivery'">{{
-                (job.delivery_order?.do_number || job.job_order_no || "Delivery") +
-                ((job.delivery_order?.delivery_order_items || []).length > 0
-                  ? ` • ${(job.delivery_order?.delivery_order_items || []).length} item${(job.delivery_order?.delivery_order_items || []).length > 1 ? "s" : ""}`
-                  : "")
-              }}</span>
-              <span v-else>{{
-                job.service_report?.unit?.model ||
-                job.service_request?.unit?.model ||
-                findUnit(job.service_request?.unit_id || job.service_report?.unit_id || null)?.model || "-"
-              }}</span>
+              <span v-else>{{ getJobUnitName(job) }}</span>
             </div>
             <div class="detail-row problem-desc">
               <svg

@@ -23,6 +23,19 @@ function unwrapArray(source: any): any[] {
 }
 
 /**
+ * Survey yang cocok lalu dibuatkan penjualan adalah First Installation.
+ * Flag tersimpan di sale / sale item / DO item, jadi cek semua sumber yang
+ * mungkin sebelum transaksi dikategorikan sebagai Sales biasa.
+ */
+function hasFirstInstallation(source: any): boolean {
+  if (!source) return false
+  if (source.is_first_installation) return true
+  return unwrapArray(
+    source.sale_items || source.delivery_order_items || source.items,
+  ).some((item: any) => item?.is_first_installation)
+}
+
+/**
  * Resolve the Customer Type label from the job/report/request transaction
  * instead of the static customer profile category (e.g. Corporate/Personal).
  */
@@ -39,7 +52,10 @@ export function resolveTransactionCustomerType(
   if (!item) return 'Service'
 
   const directCat = String(item.customer_category || '').trim()
-  if (directCat && !isGenericCategory(directCat)) {
+  if (directCat === 'First Installation') return directCat
+  // "Sales" bisa berasal dari kategori backend; jangan pakai sebagai jawaban
+  // akhir sebelum pengecekan flag first installation di bawah.
+  if (directCat && !isGenericCategory(directCat) && directCat !== 'Sales') {
     return directCat
   }
 
@@ -71,11 +87,58 @@ export function resolveTransactionCustomerType(
         )
       : null)
 
+  const saleId = item.sale_id || doObj?.sale_id || jo?.sale_id
+  const saleObj =
+    item.sale ||
+    jo?.sale ||
+    doObj?.sale ||
+    (saleId && masterStore
+      ? unwrapArray(masterStore.sales).find(
+          (s: any) => String(s.id) === String(saleId),
+        )
+      : null)
+
+  // First Installation harus menang sebelum kategori Survey / Sales / Delivery.
+  // Hanya gunakan bukti eksplisit (flag atau service report hasil instalasi
+  // pertama) agar servis rutin berikutnya pada unit yang sama tidak ikut
+  // berlabel First Installation.
+  const linkedReport = item.service_report
+  const firstInstallReport =
+    String(
+      item.service_type || linkedReport?.service_type || sr?.service_type || '',
+    ).toLowerCase() === 'installation' &&
+    /first installation/i.test(
+      String(
+        item.remarks ||
+          item.machine_problem ||
+          linkedReport?.remarks ||
+          linkedReport?.machine_problem ||
+          sr?.remarks ||
+          '',
+      ),
+    )
+
+  if (
+    hasFirstInstallation(item) ||
+    hasFirstInstallation(saleObj) ||
+    hasFirstInstallation(jo) ||
+    hasFirstInstallation(doObj) ||
+    firstInstallReport
+  ) {
+    return 'First Installation'
+  }
+
+  const unitId = item.unit_id || jo?.unit_id || sr?.unit_id || doObj?.unit_id
+  const customerId =
+    item.customer_id || jo?.customer_id || sr?.customer_id || doObj?.customer_id
+
   const srCat = String(sr?.customer_category || '').trim()
-  if (srCat && !isGenericCategory(srCat)) return srCat
+  if (srCat === 'First Installation') return srCat
+  if (srCat && !isGenericCategory(srCat) && srCat !== 'Sales') return srCat
 
   const doCat = String(doObj?.customer_category || '').trim()
-  if (doCat && !isGenericCategory(doCat)) return doCat
+  if (doCat === 'First Installation') return doCat
+  if (doCat && !isGenericCategory(doCat) && doCat !== 'Sales') return doCat
 
   const reqNo = String(sr?.request_no || item.request_no || '').toUpperCase()
   const problem = String(
@@ -114,8 +177,6 @@ export function resolveTransactionCustomerType(
   }
 
   // 5. Rental / Contract
-  const unitId = item.unit_id || jo?.unit_id || sr?.unit_id
-  const customerId = item.customer_id || jo?.customer_id || sr?.customer_id || doObj?.customer_id
   const contractItems = unwrapArray(masterStore?.contractItems)
   const isContractUnit =
     unitId &&
