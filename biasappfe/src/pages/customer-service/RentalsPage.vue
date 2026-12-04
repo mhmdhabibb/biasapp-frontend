@@ -46,6 +46,7 @@ const {
   customers,
   units,
   products,
+  contractItems,
   brands,
   unitTypes,
   uoms,
@@ -267,6 +268,44 @@ function resetDateFilters() {
   yearFilter.value = "";
   startDateFilter.value = "";
   endDateFilter.value = "";
+}
+
+async function printRentalContract(rental: any) {
+  const contractId = String(rental?.contract_id || rental?.contract?.id || "");
+  if (!contractId) {
+    toast.warning("Rental ini belum terhubung dengan kontrak.");
+    return;
+  }
+
+  let matchingItem = (contractItems.value as any[]).find(
+    (item: any) =>
+      String(item.contract_id || item.contract?.id || "") === contractId,
+  );
+  if (!matchingItem) {
+    try {
+      await refreshOnly(["contractItems"], true);
+    } catch (error: any) {
+      toast.error(toast.fromError(error, "Gagal memuat detail kontrak."));
+      return;
+    }
+    matchingItem = (contractItems.value as any[]).find(
+      (item: any) =>
+        String(item.contract_id || item.contract?.id || "") === contractId,
+    );
+  }
+  if (!matchingItem) {
+    toast.warning("Detail kontrak untuk rental ini belum tersedia.");
+    return;
+  }
+
+  const href = router.resolve({
+    path: "/customer-service/contract-items",
+    query: { print_contract: contractId },
+  }).href;
+  const printWindow = window.open(href, "_blank");
+  if (!printWindow) {
+    toast.warning("Izinkan pop-up browser untuk mencetak kontrak.");
+  }
 }
 
 const showModal = ref(false);
@@ -2850,6 +2889,31 @@ function isExpired(row: any): boolean {
       </template>
       <template #actions="{ row }">
         <div style="display: flex; align-items: center; gap: 6px">
+          <button
+            v-if="(row.contract_id || row.contract?.id) && can('contract_item:read')"
+            type="button"
+            class="action-btn"
+            title="Print Contract"
+            aria-label="Print Contract"
+            @click.stop="printRentalContract(row)"
+            style="color: var(--color-primary); width: 32px; height: 32px"
+          >
+            <svg
+              class="action-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+          </button>
           <button
             v-if="row.status !== 'cancelled' && can('rental:update')"
             class="action-btn action-btn--edit"

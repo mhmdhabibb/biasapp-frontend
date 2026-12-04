@@ -43,6 +43,7 @@ const {
   products,
   sparepartRequests,
   sales,
+  warranties,
   findContractItem,
   findCustomer,
   findTechnician,
@@ -821,20 +822,36 @@ const firstInstallationSales = computed(() =>
   ),
 )
 
+const showFirstInstallationDetail = ref(false)
+const firstInstallationDetailItem = ref<any>(null)
+
 async function openFirstInstallationTab() {
   activeTab.value = 'first_installation'
   if (isLoadingFirstInstallations.value) return
 
   isLoadingFirstInstallations.value = true
   try {
-    await masterStore.refreshOnly(['sales'], true)
+    await masterStore.refreshOnly(['sales', 'warranties'], true)
   } finally {
     isLoadingFirstInstallations.value = false
   }
 }
 
+function openFirstInstallationDetail(sale: any) {
+  firstInstallationDetailItem.value = sale
+  showFirstInstallationDetail.value = true
+}
+
 function firstInstallationItems(sale: any): any[] {
   return (sale?.sale_items || []).filter((it: any) => it.is_first_installation)
+}
+
+function firstInstallationWarrantyRecords(sale: any): any[] {
+  const saleWarranties = Array.isArray(sale?.warranties) ? sale.warranties : []
+  if (saleWarranties.length > 0) return saleWarranties
+  return (warranties.value as any[]).filter(
+    (w: any) => String(w.sale_id || w.sale?.id || '') === String(sale?.id || ''),
+  )
 }
 
 function firstInstallationItemLabel(item: any): string {
@@ -1647,8 +1664,8 @@ function printTable() {
     </DataTable>
 
     <DataTable v-if="activeTab === 'first_installation'" :columns="firstInstallationColumns" :data="firstInstallationSales" :loading="isLoadingFirstInstallations" search-placeholder="Search first installation...">
-      <template #cell-sale_no="{ value }">
-        <span class="do-link">{{ value }}</span>
+      <template #cell-sale_no="{ value, row }">
+        <button type="button" class="do-link" @click="openFirstInstallationDetail(row)">{{ value }}</button>
       </template>
       <template #cell-customer_id="{ value }">{{ customerName(value as any) }}</template>
       <template #cell-sale_date="{ value, row }">
@@ -1663,13 +1680,118 @@ function printTable() {
         </div>
       </template>
       <template #cell-warranty="{ row }">
-        <span v-if="row.has_warranty || (row.warranties || []).length > 0" class="badge badge-success">Aktif</span>
+        <div v-if="row.has_warranty || firstInstallationWarrantyRecords(row).length > 0">
+          <span class="badge badge-success">Aktif</span>
+          <div
+            v-for="w in firstInstallationWarrantyRecords(row)"
+            :key="w.id || w.warranty_type"
+            class="text-muted"
+            style="font-size: 11px; margin-top: 3px;"
+          >
+            {{ w.warranty_type || 'Warranty' }}{{ w.end_date ? ` - ${String(w.end_date).substring(0, 10)}` : '' }}
+          </div>
+        </div>
         <span v-else class="badge badge-neutral">-</span>
       </template>
       <template #cell-status="{ value }">
         <span class="badge badge-info">{{ value || '-' }}</span>
       </template>
+      <template #actions="{ row }">
+        <button
+          type="button"
+          class="action-btn"
+          title="Detail transaksi dan garansi"
+          aria-label="Detail transaksi dan garansi"
+          @click="openFirstInstallationDetail(row)"
+        >
+          <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+      </template>
     </DataTable>
+    <FormModal
+      :open="showFirstInstallationDetail"
+      :title="firstInstallationDetailItem ? `First Installation - ${firstInstallationDetailItem.sale_no || 'Detail Transaksi'}` : 'Detail First Installation'"
+      max-width="680px"
+      @close="showFirstInstallationDetail = false"
+    >
+      <template v-if="firstInstallationDetailItem">
+        <div class="detail-grid">
+          <div class="detail-field">
+            <span>No. Penjualan</span>
+            <strong>{{ firstInstallationDetailItem.sale_no || '-' }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Customer</span>
+            <strong>{{ customerName(firstInstallationDetailItem.customer_id) }}</strong>
+          </div>
+          <div class="detail-field">
+            <span>Tanggal</span>
+            <strong>
+              {{
+                (firstInstallationDetailItem.sale_date || firstInstallationDetailItem.date)
+                  ? new Date(firstInstallationDetailItem.sale_date || firstInstallationDetailItem.date).toLocaleDateString('en-GB')
+                  : '-'
+              }}
+            </strong>
+          </div>
+        </div>
+
+        <div>
+          <div class="form-section-title">Item First Installation</div>
+          <ul v-if="firstInstallationItems(firstInstallationDetailItem).length" style="margin: 0; padding-left: 1.25rem;">
+            <li v-for="(item, idx) in firstInstallationItems(firstInstallationDetailItem)" :key="item.id || idx">
+              {{ firstInstallationItemLabel(item) }}
+              <span v-if="item.description" class="text-muted"> - {{ item.description }}</span>
+            </li>
+          </ul>
+          <p v-else class="text-muted">Tidak ada item First Installation.</p>
+        </div>
+
+        <div>
+          <div class="form-section-title">Detail Garansi</div>
+          <div v-if="firstInstallationWarrantyRecords(firstInstallationDetailItem).length" style="display: grid; gap: 10px;">
+            <div
+              v-for="w in firstInstallationWarrantyRecords(firstInstallationDetailItem)"
+              :key="w.id || w.warranty_type"
+              style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 12px;"
+            >
+              <div class="detail-grid">
+                <div class="detail-field">
+                  <span>Jenis Garansi</span>
+                  <strong style="text-transform: capitalize;">{{ w.warranty_type || '-' }}</strong>
+                </div>
+                <div class="detail-field">
+                  <span>Mulai</span>
+                  <strong>{{ w.start_date ? String(w.start_date).substring(0, 10) : '-' }}</strong>
+                </div>
+                <div class="detail-field">
+                  <span>Berakhir</span>
+                  <strong>{{ w.end_date ? String(w.end_date).substring(0, 10) : '-' }}</strong>
+                </div>
+                <div class="detail-field">
+                  <span>Status</span>
+                  <strong style="text-transform: capitalize;">{{ w.status || '-' }}</strong>
+                </div>
+              </div>
+              <div v-if="w.terms_conditions" class="detail-field" style="margin-top: 10px;">
+                <span>Ketentuan</span>
+                <strong style="white-space: pre-wrap;">{{ w.terms_conditions }}</strong>
+              </div>
+            </div>
+          </div>
+          <p v-else-if="firstInstallationDetailItem.has_warranty" class="text-muted">
+            Garansi tercatat pada transaksi, tetapi rincian garansi belum tersedia.
+          </p>
+          <p v-else class="text-muted">Transaksi ini tidak memiliki garansi.</p>
+        </div>
+      </template>
+      <template #footer>
+        <button type="button" class="btn btn-outline" @click="showFirstInstallationDetail = false">Tutup</button>
+      </template>
+    </FormModal>
     <!-- SR Detail Modal -->
     <FormModal :open="showSrDetail" :title="srDetailItem ? `Detail ${srDetailItem.report_no || srDetailItem.service_report_no}` : 'Detail Service Report'" max-width="640px" @close="showSrDetail = false">
       <div v-if="isLoadingDetail" class="text-center py-lg text-muted">

@@ -67,6 +67,7 @@ const showModal = ref(false)
 const showConfirm = ref(false)
 const editingItem = ref<Customer | null>(null)
 const deletingItem = ref<Customer | null>(null)
+const detailCustomer = ref<Customer | null>(null)
 const phoneCountryCode = ref('+62')
 const countryCodes = [
   { name: 'Indonesia', code: '+62' },
@@ -111,6 +112,10 @@ function openEdit(item: Customer) {
     : storedDigits.replace(/^0+/, '')
   Object.assign(form, { category: item.category || 'Corporate', company_name: item.company_name, pic_name: item.pic_name, pic_gender: item.pic_gender || 'L', pic_position: item.pic_position || '', nip: item.nip || '', phone: localPhone, fax: item.fax || '', email: item.email || '', address: item.address, signature: (item as any)?.signature || '' })
   showModal.value = true
+}
+
+function openCustomerDetail(item: Customer) {
+  detailCustomer.value = item
 }
 
 const hardDelete = useHardDelete((id: string, cascade?: boolean) => resources.customers.hardRemove(id, cascade), fetchData)
@@ -772,6 +777,12 @@ function goToForm(item: any) {
         </span>
       </template>
       <template #actions="{ row }">
+        <button class="action-btn" title="Lihat Detail Customer" aria-label="Lihat Detail Customer" @click="openCustomerDetail(row)">
+          <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
         <button class="action-btn" title="Lihat History Service" @click="openHistory(row)" style="position: relative; color: var(--color-primary); border-color: transparent;">
           <svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -862,11 +873,71 @@ function goToForm(item: any) {
           <span>Tanda Tangan Customer (Cukup 1x untuk Semua Transaksi)</span>
           <span v-if="form.signature" class="badge" style="background: #ecfdf5; color: #059669; font-size: 11px; padding: 2px 8px; border-radius: 4px;">✓ TTD Tersimpan</span>
         </label>
-        <SignaturePad v-model="form.signature" height="150px" />
+        <SignaturePad v-model="form.signature" height="150px" allow-image-upload />
         <div class="text-muted" style="font-size: 11px; margin-top: 4px;">
-          Tanda tangan ini akan otomatis terpasang di semua Service Report & Surat Jalan Pengantaran customer ini.
+          Gambar tanda tangan dapat diunggah atau digambar. Tanda tangan tersimpan digunakan pada kontrak, Service Report, dan Surat Jalan customer ini.
         </div>
       </div>
+    </FormModal>
+    <FormModal
+      :open="!!detailCustomer"
+      :title="'Detail Customer: ' + (detailCustomer?.company_name || detailCustomer?.name || '')"
+      max-width="640px"
+      @close="detailCustomer = null"
+    >
+      <div v-if="detailCustomer" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px;">
+        <div class="form-group">
+          <span class="form-label">Nama Customer</span>
+          <strong>{{ detailCustomer.company_name || detailCustomer.name || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Kategori</span>
+          <strong>{{ detailCustomer.category || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Nama PIC</span>
+          <strong>{{ detailCustomer.pic_name || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Jenis Kelamin PIC</span>
+          <strong>{{ detailCustomer.pic_gender === 'P' ? 'Perempuan' : detailCustomer.pic_gender === 'L' ? 'Laki-laki' : '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Jabatan PIC</span>
+          <strong>{{ detailCustomer.pic_position || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">NIP</span>
+          <strong>{{ detailCustomer.nip || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Telepon</span>
+          <strong>{{ detailCustomer.phone || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Fax</span>
+          <strong>{{ detailCustomer.fax || '-' }}</strong>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Email</span>
+          <strong>{{ detailCustomer.email || '-' }}</strong>
+        </div>
+        <div class="form-group" style="grid-column: 1 / -1;">
+          <span class="form-label">Alamat</span>
+          <strong style="white-space: pre-wrap;">{{ detailCustomer.address || '-' }}</strong>
+        </div>
+        <div v-if="detailCustomer.signature" class="form-group" style="grid-column: 1 / -1;">
+          <span class="form-label">Tanda Tangan Customer</span>
+          <img
+            :src="detailCustomer.signature"
+            alt="Tanda tangan customer"
+            style="max-width: 240px; max-height: 120px; object-fit: contain; border: 1px solid var(--color-border); border-radius: 6px; background: #fff; padding: 8px;"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" class="btn btn-outline" @click="detailCustomer = null">Tutup</button>
+      </template>
     </FormModal>
     <ConfirmDialog
       :open="showConfirm"

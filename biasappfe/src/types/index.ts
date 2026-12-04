@@ -500,6 +500,7 @@ export interface Sale {
   sale_date: string;
   po_no?: string;
   installation_address?: string;
+  signature?: string;
   skip_delivery_order?: boolean;
   total_amount: number;
   status: string;

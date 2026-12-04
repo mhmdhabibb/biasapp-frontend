@@ -5,6 +5,7 @@ import DataTable from "@/components/ui/DataTable.vue";
 import FormModal from "@/components/ui/FormModal.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import { useMasterStore } from "@/composables/useMasterStore";
+import { useIsSuperadmin } from "@/composables/useHardDelete";
 import { usePermission } from "@/composables/usePermission";
 import { resources } from "@/services/resource.service";
 import type { ContractItem, TableColumn } from "@/types";
@@ -13,12 +14,9 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute } from "vue-router";
 
 const { can } = usePermission();
+const isSuperadmin = useIsSuperadmin();
 const route = useRoute()
 const { ensureResourcesLoaded } = useMasterStore()
-
-onMounted(() => {
-  ensureResourcesLoaded(route.path)
-})
 
 const {
   contractItems: data,
@@ -117,6 +115,7 @@ function rateLabel(r: any): string {
 }
 
 onMounted(async () => {
+  await ensureResourcesLoaded(route.path)
   try {
     const res = await resources.paperSizes.list();
     paperSizes.value = res.data as any;
@@ -125,6 +124,15 @@ onMounted(async () => {
     const resT = await resources.paperTypes.list();
     paperTypes.value = resT.data as any;
   } catch (e) {}
+
+  const printContractId = String(route.query.print_contract || "").trim();
+  if (printContractId) {
+    const item = (data.value as any[]).find(
+      (row: any) =>
+        String(row.contract_id || row.contract?.id || "") === printContractId,
+    );
+    if (item) printContract(item, true);
+  }
 });
 const customerOptions = computed(() =>
   (customers.value as any[]).map((c: any) => ({
@@ -335,6 +343,11 @@ function generateContractHTML(item: any): string {
   const custFax = customer?.fax || "-";
   const custPicPosition = customer?.pic_position || "-";
   const custEmail = customer?.email || "-";
+  const signature = String(customer?.signature || "");
+  const customerSignatureHtml =
+    /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(signature)
+      ? `<img src="${signature}" alt="Tanda tangan customer" style="display:block;max-width:180px;height:60px;object-fit:contain;margin:0 auto 6px;">`
+      : "";
   const contractNo = item.contract?.contract_no || item.contract_no || "";
   const startDate = item.contract?.start_date
     ? item.contract.start_date.slice(0, 10)
@@ -1022,6 +1035,7 @@ function generateContractHTML(item: any): string {
                 <div>${custName.toUpperCase()}</div>
               </div>
               <div class="signature-box-bottom">
+                ${customerSignatureHtml}
                 <div class="signature-name">${custPicName}</div>
                 ${custPicPosition ? `<div class="signature-title">${custPicPosition}</div>` : ""}
                 <div class="signature-nip">${customer?.nip || customer?.pic_nip ? "NIP. " + (customer?.nip || customer?.pic_nip) : ""}</div>
@@ -1035,8 +1049,8 @@ function generateContractHTML(item: any): string {
   return html;
 }
 
-function printContract(item: any) {
-  const printWindow = window.open("", "_blank");
+function printContract(item: any, inCurrentWindow = false) {
+  const printWindow = inCurrentWindow ? window : window.open("", "_blank");
   if (!printWindow) return;
   const html = generateContractHTML(item);
   printWindow.document.open();
@@ -1170,7 +1184,7 @@ function unitSerialNo(id: any, rowUnit?: any): string {
       </template>
       <template #actions="{ row }">
         <button
-          v-if="can('contract_item:read')"
+          v-if="!isSuperadmin && can('contract_item:read')"
           class="action-btn"
           title="Download PDF"
           @click="downloadContractPDF(row)"
@@ -1191,7 +1205,7 @@ function unitSerialNo(id: any, rowUnit?: any): string {
           </svg>
         </button>
         <button
-          v-if="can('contract_item:read')"
+          v-if="!isSuperadmin && can('contract_item:read')"
           class="action-btn"
           title="Print to PDF"
           @click="printContract(row)"
@@ -1661,6 +1675,7 @@ function unitSerialNo(id: any, rowUnit?: any): string {
       </div>
       <template #footer>
         <button
+          v-if="!isSuperadmin"
           type="button"
           class="btn btn-outline"
           @click="showDetailModal = false"
@@ -1675,6 +1690,7 @@ function unitSerialNo(id: any, rowUnit?: any): string {
           Download PDF
         </button>
         <button
+          v-if="!isSuperadmin"
           type="button"
           class="btn btn-primary"
           @click="printContract(detailItem)"
