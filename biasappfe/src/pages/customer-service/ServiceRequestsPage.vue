@@ -478,7 +478,7 @@ function handleModalSubmit() {
 async function fetchRentals() {
   try {
     const data = await api.get<any>(
-      "/rents?limit=200&order_by=created_at&order_dir=desc",
+      "/rents?limit=200&order_by=start_date&order_dir=asc",
     );
     const list = Array.isArray(data?.data)
       ? data.data

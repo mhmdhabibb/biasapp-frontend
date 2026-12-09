@@ -93,7 +93,7 @@ const myJobs = computed(() => {
   return [...filteredJOs, ...additionalSRs].sort((a: any, b: any) => {
     const da = new Date(jobDate(a)).getTime() || 0
     const db = new Date(jobDate(b)).getTime() || 0
-    return db - da
+    return da - db
   })
 })
 
@@ -440,10 +440,7 @@ const filteredJobs = computed(() => {
     }
     const timeA = new Date(jobDate(a)).getTime() || 0
     const timeB = new Date(jobDate(b)).getTime() || 0
-    if (dateFilterTab.value === 'upcoming' || filterDate.value) {
-      return timeA - timeB
-    }
-    return timeB - timeA
+    return timeA - timeB
   })
 })
 

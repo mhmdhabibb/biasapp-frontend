@@ -130,8 +130,8 @@ const copierDrafts = computed(() => {
     )
     return linkedJo ? isTechnicianAssignedToJob(linkedJo, myTechId) : false
   }).sort((a: any, b: any) =>
-    String(b.service_date || b.created_at || '').localeCompare(
-      String(a.service_date || a.created_at || ''),
+    String(a.service_date || a.created_at || '').localeCompare(
+      String(b.service_date || b.created_at || ''),
     ),
   )
 })
@@ -165,7 +165,7 @@ const filteredHistory = computed(() => {
       }
     }
     return true
-  }).sort((a, b) => new Date(b.service_date || b.updated_at || 0).getTime() - new Date(a.service_date || a.updated_at || 0).getTime())
+  }).sort((a, b) => new Date(a.service_date || a.updated_at || 0).getTime() - new Date(b.service_date || b.updated_at || 0).getTime())
 })
 
 function formatCompletionDate(job: any): string {

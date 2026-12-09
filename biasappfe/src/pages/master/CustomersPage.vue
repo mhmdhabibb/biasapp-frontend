@@ -195,7 +195,7 @@ const customerHistory = computed(() => {
   return [...srs, ...dos].sort((a, b) => {
     const da = new Date(a.service_date || a.delivery_date || 0)
     const db = new Date(b.service_date || b.delivery_date || 0)
-    return db.getTime() - da.getTime()
+    return da.getTime() - db.getTime()
   })
 })
 
@@ -562,7 +562,7 @@ const customerItems = computed<CustomerItemEntry[]>(() => {
     }
   }
 
-  return list.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
+  return list.sort((a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime())
 })
 
 function getRelatedHistoryForItem(entry: CustomerItemEntry): any[] {

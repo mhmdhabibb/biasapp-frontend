@@ -223,7 +223,7 @@ const grouped = computed(() => {
       readings,
     }
   })
-  rows.sort((a, b) => String(b.periodSort).localeCompare(String(a.periodSort)))
+  rows.sort((a, b) => String(a.periodSort).localeCompare(String(b.periodSort)))
   return rows
 })
 

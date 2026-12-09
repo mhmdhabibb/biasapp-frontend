@@ -52,8 +52,8 @@ const resources = useResourcesStore()
 // maupun history di Service Requests.
 const copierReports = computed(() =>
   [...(data.value as any[])].filter(isCopierReport).sort((a: any, b: any) =>
-    String(b.service_date || b.created_at || '').localeCompare(
-      String(a.service_date || a.created_at || ''),
+    String(a.service_date || a.created_at || '').localeCompare(
+      String(b.service_date || b.created_at || ''),
     ),
   ),
 )

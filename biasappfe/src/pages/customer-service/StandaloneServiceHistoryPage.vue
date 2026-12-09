@@ -109,7 +109,7 @@ const standaloneList = computed(() => {
     })
   }
   return list.sort((a: any, b: any) =>
-    String(b?.created_at || b?.delivery_date || '').localeCompare(String(a?.created_at || a?.delivery_date || '')),
+    String(a?.delivery_date || a?.created_at || '').localeCompare(String(b?.delivery_date || b?.created_at || '')),
   )
 })
 
