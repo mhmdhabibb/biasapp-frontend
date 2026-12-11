@@ -645,13 +645,6 @@ async function handleSubmit() {
     }
   }
 
-  if (isPrinterOrCopier.value && !form.print_tech) {
-    toast.warning(
-      "Silakan pilih tipe Laser atau Inject untuk Printer / Copier Machine.",
-    );
-    return;
-  }
-
   try {
     const cleanUomId =
       form.uom_id && form.uom_id.trim() ? form.uom_id.trim() : null;
@@ -907,13 +900,6 @@ async function handleMultiInputSubmit() {
     );
     return;
   }
-  if (isMultiPrinterOrCopier.value && !multiInputForm.print_tech) {
-    toast.warning(
-      "Silakan pilih tipe Laser atau Inject untuk Printer / Copier Machine.",
-    );
-    return;
-  }
-
   let serialsToCreate: string[] = [];
   if (multiInputMode.value === "auto") {
     const qty = Math.max(
@@ -1891,10 +1877,7 @@ async function exportStockPdf() {
         style="position: relative"
       >
         <label for="unit-print-tech" class="form-label">
-          Kategori Cetak (Laser / Inject)
-          <span class="text-danger" style="color: var(--color-danger, #ef4444)"
-            >*</span
-          >
+          Kategori Cetak (Laser / Inject) (Opsional)
         </label>
         <CustomSelect
           id="unit-print-tech"
@@ -2248,10 +2231,7 @@ async function exportStockPdf() {
         style="position: relative"
       >
         <label for="multi-unit-print-tech" class="form-label">
-          Kategori Cetak (Laser / Inject)
-          <span class="text-danger" style="color: var(--color-danger, #ef4444)"
-            >*</span
-          >
+          Kategori Cetak (Laser / Inject) (Opsional)
         </label>
         <CustomSelect
           id="multi-unit-print-tech"
