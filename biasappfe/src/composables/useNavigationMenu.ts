@@ -45,43 +45,31 @@ export const allMenuGroups: MenuGroup[] = [
     title: "sidebar.sales_group",
     items: [
       {
-        label: "sidebar.customers",
-        icon: "building",
-        route: "/master/customers",
-      },
-      {
-        label: "sidebar.products",
-        icon: "box",
-        route: "/master/products",
-      },
-      {
         label: "sidebar.sales",
         icon: "shopping-cart",
         route: "/customer-service/sales",
+        hidden: true,
         hiddenForSuperadmin: true,
-      },
+      } as any,
       {
         label: "sidebar.sales_invoices",
         icon: "receipt",
         route: "/customer-service/sales-invoices",
+        hidden: true,
         hiddenForSuperadmin: true,
-      },
+      } as any,
       {
         label: "sidebar.warranties",
         icon: "shield-check",
         route: "/master/warranties",
+        hidden: true,
         hiddenForSuperadmin: true,
-      },
+      } as any,
     ],
   },
   {
     title: "sidebar.rental_group",
     items: [
-      {
-        label: "sidebar.units",
-        icon: "printer",
-        route: "/master/units",
-      },
       {
         label: "sidebar.contract_items",
         icon: "clipboard",
@@ -197,6 +185,21 @@ export const allMenuGroups: MenuGroup[] = [
   {
     title: "sidebar.master_data",
     items: [
+      {
+        label: "sidebar.customers",
+        icon: "building",
+        route: "/master/customers",
+      },
+      {
+        label: "sidebar.products",
+        icon: "box",
+        route: "/master/products",
+      },
+      {
+        label: "sidebar.units",
+        icon: "printer",
+        route: "/master/units",
+      },
       {
         label: "sidebar.product_categories",
         icon: "folder",
@@ -404,7 +407,8 @@ export function useNavigationMenu() {
             // 5. Superadmin-only items (e.g. System Settings)
             if ((item as any).superadminOnly && !isSuperadmin.value) return false;
 
-            // 5b. Items hidden from superadmin (role-specific menu cleanup)
+            // 5b. Explicitly hidden items & items hidden from superadmin
+            if ((item as any).hidden) return false;
             if (isSuperadmin.value && item.hiddenForSuperadmin) return false;
 
             // 6. Role-restricted items: keep the role restriction, but do NOT
