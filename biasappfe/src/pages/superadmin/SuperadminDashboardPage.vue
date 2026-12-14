@@ -23,6 +23,7 @@ interface PersistedSnapshot {
   technicians: any[]
   jobOrders: any[]
   serviceRequests: any[]
+  serviceReports?: any[]
 }
 
 const STORAGE_KEY = 'bias_sa_exec_dashboard_v3'
@@ -58,6 +59,7 @@ function loadSnapshot(): PersistedSnapshot {
     technicians: [],
     jobOrders: [],
     serviceRequests: [],
+    serviceReports: [],
   }
 }
 
@@ -86,6 +88,24 @@ const jobList = ref<any[]>(
 const srList = ref<any[]>(
   initial.serviceRequests.length > 0 ? initial.serviceRequests : ((masterStore.serviceRequests.value as any[]) || []),
 )
+const reportList = ref<any[]>(
+  (initial.serviceReports && initial.serviceReports.length > 0)
+    ? initial.serviceReports
+    : ((masterStore.serviceReports.value as any[]) || []),
+)
+
+function getTodayDateKey(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+// Daily & Unfinished Technician Reports filters
+const reportDateFilter = ref<string>(getTodayDateKey())
+const reportTechFilter = ref<string>('all')
+const reportStatusFilter = ref<'all' | 'unfinished' | 'completed'>('all')
 
 const isLoading = ref(!stats.value)
 const isRefreshing = ref(false)
@@ -104,11 +124,12 @@ async function fetchAllDashboardData(silent = false) {
 
   try {
     const track = !silent && !stats.value
-    const [statsRes, techRes, joRes, srRes] = await Promise.allSettled([
+    const [statsRes, techRes, joRes, srRes, repRes] = await Promise.allSettled([
       api.get<{ data: SuperadminDashboardStats }>('/dashboard/superadmin', track, !silent),
       api.get<any>('/technicians/?page=1&limit=200', false, !silent),
       api.get<any>('/job-orders/?page=1&limit=500', false, !silent),
       api.get<any>('/service-requests/?page=1&limit=500', false, !silent),
+      api.get<any>('/service-reports/?page=1&limit=500', false, !silent),
     ])
 
     if (statsRes.status === 'fulfilled') {
@@ -134,6 +155,10 @@ async function fetchAllDashboardData(silent = false) {
       srList.value = extractList(srRes.value)
     }
 
+    if (repRes.status === 'fulfilled') {
+      reportList.value = extractList(repRes.value)
+    }
+
     // Warm customers silently if needed to resolve customer names on Over SLA jobs
     if ((masterStore.customers.value || []).length === 0) {
       void masterStore.refreshOnly(['customers'], false, 60000)
@@ -144,6 +169,7 @@ async function fetchAllDashboardData(silent = false) {
       technicians: techList.value,
       jobOrders: jobList.value,
       serviceRequests: srList.value,
+      serviceReports: reportList.value,
     }
     memSnapshot = nextSnap
     try {
@@ -726,6 +752,184 @@ const formattedGeneratedAt = computed(() => {
     timeStyle: 'short',
   })
 })
+
+// ============================================================================
+// 5. DAILY TECHNICIAN REPORTS & UNFINISHED REPORTS
+// ============================================================================
+function toLocalDateKey(val?: string | null): string {
+  if (!val) return ''
+  const raw = String(val).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return ''
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function isReportCompleted(r: any): boolean {
+  const st = String(r?.status || '').trim().toLowerCase()
+  return Boolean(r?.is_completed) || st === 'completed' || st === 'done'
+}
+
+function formatReportStatusLabel(r: any): string {
+  if (isReportCompleted(r)) return 'Selesai'
+  const st = String(r?.status || '').trim().toLowerCase()
+  if (st === 'in_progress') return 'In Progress'
+  if (st === 'pending') return 'Pending'
+  if (st === 'open') return 'Open'
+  if (st === 'draft') return 'Draft'
+  return 'Belum Selesai'
+}
+
+const jobById = computed(() => {
+  const m = new Map<string, any>()
+  for (const j of jobList.value) {
+    if (j?.id != null) m.set(String(j.id), j)
+  }
+  return m
+})
+
+const enrichedReports = computed(() => {
+  const reportedJobIds = new Set<string>()
+  const reportedIds = new Set<string>()
+
+  const items = reportList.value.map((r: any) => {
+    if (r?.id != null) reportedIds.add(String(r.id))
+    if (r?.job_order_id != null) reportedJobIds.add(String(r.job_order_id))
+
+    const dateRaw = r?.service_date || r?.visit_date || r?.created_at || ''
+    const dateKey = toLocalDateKey(dateRaw)
+    const linkedJob = r?.job_order || (r?.job_order_id ? jobById.value.get(String(r.job_order_id)) : null)
+    const tech = r?.technician || findTechById(r?.technician_id)
+    const techId = r?.technician_id || tech?.id || ''
+    const techName =
+      tech?.user?.name ||
+      tech?.name ||
+      (linkedJob ? getAssignedTeamDisplay(linkedJob, findTechById).leadName : '') ||
+      'Belum Ditentukan'
+    const custName =
+      r?.customer?.company_name ||
+      r?.customer?.name ||
+      (r?.customer_id ? masterStore.findCustomer(r.customer_id)?.company_name || masterStore.findCustomer(r.customer_id)?.name : '') ||
+      (linkedJob ? resolveJobCustomerName(linkedJob) : '') ||
+      '-'
+    const completed = isReportCompleted(r)
+
+    return {
+      raw: r,
+      id: `sr-${r.id}`,
+      serviceReportId: r.id,
+      reportNo: r.report_no || r.service_report_no || `SR-${String(r.id || '').slice(0, 6)}`,
+      dateRaw,
+      dateKey,
+      serviceType: String(r.service_type || '-').replace(/_/g, ' '),
+      techId: techId ? String(techId) : '',
+      techName,
+      linkedJob,
+      customerName: custName,
+      problem: String(r.machine_problem || r.repair_action || r.remarks || '-').trim() || '-',
+      completed,
+      statusLabel: formatReportStatusLabel(r),
+    }
+  })
+
+  // Also include job orders without a service report yet (especially status === 'draft' or unfinished jobs)
+  for (const j of jobList.value) {
+    if (!j || j.id == null) continue
+    const jId = String(j.id)
+    const srId = j?.service_report?.id != null ? String(j.service_report.id) : (j?.service_report_id != null ? String(j.service_report_id) : '')
+    if (reportedJobIds.has(jId) || (srId && reportedIds.has(srId))) continue
+
+    const st = String(j.status || '').trim().toLowerCase()
+    if (st === 'cancelled' || st === 'canceled') continue
+
+    const dateRaw = getJobScheduledDate(j)
+    const dateKey = toLocalDateKey(dateRaw)
+    const team = getAssignedTeamDisplay(j, findTechById)
+    const techName = team.leadName
+      ? (team.memberNames.length > 0 ? `${team.leadName} (+${team.memberNames.length})` : team.leadName)
+      : 'Belum Ditugaskan'
+    const completed = isJobCompleted(j)
+    const statusLabel = completed
+      ? 'Selesai'
+      : st === 'draft'
+        ? 'Draft'
+        : st === 'in_progress'
+          ? 'In Progress'
+          : st === 'scheduled'
+            ? 'Scheduled'
+            : st === 'pending'
+              ? 'Pending'
+              : 'Belum Selesai'
+
+    items.push({
+      raw: j,
+      id: `jo-${j.id}`,
+      serviceReportId: srId || null,
+      reportNo: resolveJobRefNo(j),
+      dateRaw,
+      dateKey,
+      serviceType: JOB_TYPE_META[classifyJob(j)].label,
+      techId: j.technician_id ? String(j.technician_id) : '',
+      techName,
+      linkedJob: j,
+      customerName: resolveJobCustomerName(j),
+      problem: resolveJobProblem(j),
+      completed,
+      statusLabel,
+    })
+  }
+
+  return items.sort((a, b) => (b.dateKey || '').localeCompare(a.dateKey || ''))
+})
+
+function matchesReportTech(item: any, filterTechId: string): boolean {
+  if (filterTechId === 'all') return true
+  if (item.techId && String(item.techId) === String(filterTechId)) return true
+  if (item.linkedJob) {
+    const tObj = findTechById(filterTechId)
+    if (tObj && isTechnicianAssignedToJob(item.linkedJob, tObj)) return true
+  }
+  return false
+}
+
+const reportCountsForDateAndTech = computed(() => {
+  const base = enrichedReports.value.filter((item) => {
+    if (reportDateFilter.value && item.dateKey !== reportDateFilter.value) return false
+    return matchesReportTech(item, reportTechFilter.value)
+  })
+  const completed = base.filter((i) => i.completed).length
+  const unfinished = base.length - completed
+  return { all: base.length, completed, unfinished }
+})
+
+const totalUnfinishedReportsCount = computed(
+  () => enrichedReports.value.filter((i) => !i.completed).length,
+)
+
+const filteredReports = computed(() => {
+  return enrichedReports.value.filter((item) => {
+    if (reportDateFilter.value && item.dateKey !== reportDateFilter.value) return false
+    if (!matchesReportTech(item, reportTechFilter.value)) return false
+    if (reportStatusFilter.value === 'unfinished' && item.completed) return false
+    if (reportStatusFilter.value === 'completed' && !item.completed) return false
+    return true
+  })
+})
+
+function showAllUnfinishedReports() {
+  reportDateFilter.value = ''
+  reportTechFilter.value = 'all'
+  reportStatusFilter.value = 'unfinished'
+}
+
+function resetReportFiltersToday() {
+  reportDateFilter.value = getTodayDateKey()
+  reportTechFilter.value = 'all'
+  reportStatusFilter.value = 'all'
+}
 </script>
 
 <template>
@@ -1244,6 +1448,168 @@ const formattedGeneratedAt = computed(() => {
                     ⚠ {{ tech.overSlaCount }} Over SLA · Lihat
                   </button>
                   <span v-else class="tech-sla-safe">✓ Aman (0)</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ================================================================
+           LAPORAN TEKNISI HARIAN & LAPORAN BELUM SELESAI
+           ================================================================ -->
+      <div class="surface-card reports-card">
+        <div class="surface-card-head reports-head">
+          <div>
+            <h2 class="card-title">Laporan Teknisi Harian &amp; Belum Selesai</h2>
+            <p class="card-desc">
+              Pantau laporan kerja teknisi per hari (perorangan atau keseluruhan) serta laporan yang belum selesai
+            </p>
+          </div>
+
+          <div class="reports-head-actions">
+            <button
+              type="button"
+              class="unfinished-quick-btn"
+              :class="{ active: reportStatusFilter === 'unfinished' && !reportDateFilter }"
+              @click="showAllUnfinishedReports"
+            >
+              ⏳ Semua Belum Selesai ({{ totalUnfinishedReportsCount }})
+            </button>
+            <button
+              type="button"
+              class="link-pill"
+              @mouseenter="warm('/customer-service/service-reports')"
+              @click="go('/customer-service/service-reports')"
+            >
+              Service Reports →
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter Bar -->
+        <div class="reports-filter-bar">
+          <div class="rep-filter-group">
+            <label class="rep-filter-lbl" for="rep-date">Tanggal</label>
+            <input
+              id="rep-date"
+              v-model="reportDateFilter"
+              type="date"
+              class="rep-input"
+            />
+            <div class="rep-segmented">
+              <button
+                type="button"
+                class="rep-seg-btn"
+                :class="{ active: reportDateFilter === getTodayDateKey() }"
+                @click="resetReportFiltersToday"
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                class="rep-seg-btn"
+                :class="{ active: !reportDateFilter }"
+                @click="reportDateFilter = ''"
+              >
+                Semua
+              </button>
+            </div>
+          </div>
+
+          <div class="rep-filter-group">
+            <label class="rep-filter-lbl" for="rep-tech">Teknisi</label>
+            <select id="rep-tech" v-model="reportTechFilter" class="rep-select">
+              <option value="all">Semua Teknisi (Keseluruhan)</option>
+              <option v-for="t in technicianRows" :key="t.id" :value="t.id">
+                {{ t.name }}
+              </option>
+            </select>
+          </div>
+
+          <div class="rep-status-tabs">
+            <button
+              type="button"
+              class="rep-tab"
+              :class="{ active: reportStatusFilter === 'all' }"
+              @click="reportStatusFilter = 'all'"
+            >
+              Semua ({{ reportCountsForDateAndTech.all }})
+            </button>
+            <button
+              type="button"
+              class="rep-tab tab-warn"
+              :class="{ active: reportStatusFilter === 'unfinished' }"
+              @click="reportStatusFilter = 'unfinished'"
+            >
+              Belum Selesai ({{ reportCountsForDateAndTech.unfinished }})
+            </button>
+            <button
+              type="button"
+              class="rep-tab tab-ok"
+              :class="{ active: reportStatusFilter === 'completed' }"
+              @click="reportStatusFilter = 'completed'"
+            >
+              Selesai ({{ reportCountsForDateAndTech.completed }})
+            </button>
+          </div>
+        </div>
+
+        <div class="tech-table-wrap">
+          <table class="tech-matrix-table reports-table">
+            <thead>
+              <tr>
+                <th>No. Laporan</th>
+                <th>Tanggal</th>
+                <th>Teknisi</th>
+                <th>Customer</th>
+                <th>Tipe / Masalah</th>
+                <th>Status</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="filteredReports.length === 0">
+                <td colspan="7" class="empty-row">
+                  Tidak ada laporan untuk filter tanggal, teknisi, dan status yang dipilih.
+                </td>
+              </tr>
+              <tr v-for="rep in filteredReports.slice(0, 50)" :key="rep.id">
+                <td class="mono-bold">{{ rep.reportNo }}</td>
+                <td class="rep-date-cell">{{ rep.dateKey || '-' }}</td>
+                <td>
+                  <span class="sla-tech-assigned">{{ rep.techName }}</span>
+                </td>
+                <td class="sla-cust-name">{{ rep.customerName }}</td>
+                <td>
+                  <div class="rep-type-sub">{{ rep.serviceType }}</div>
+                  <div class="sla-prob-text">{{ rep.problem }}</div>
+                </td>
+                <td>
+                  <span
+                    class="rep-status-pill"
+                    :class="rep.completed ? 'st-done' : 'st-unfinished'"
+                  >
+                    {{ rep.statusLabel }}
+                  </span>
+                </td>
+                <td>
+                  <button
+                    v-if="rep.serviceReportId"
+                    type="button"
+                    class="sla-open-job-btn"
+                    @click="go(`/shared/service-reports/${rep.serviceReportId}`)"
+                  >
+                    Lihat Form ↗
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    class="sla-open-job-btn"
+                    @click="openJobInMonitoring(rep.reportNo)"
+                  >
+                    Buka Job ↗
+                  </button>
                 </td>
               </tr>
             </tbody>
@@ -2326,6 +2692,223 @@ const formattedGeneratedAt = computed(() => {
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+}
+
+/* Daily & Unfinished Reports Card */
+.reports-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: nowrap;
+}
+
+.reports-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.unfinished-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1.5px solid #fcd34d;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.unfinished-quick-btn.active,
+.unfinished-quick-btn:hover {
+  background: #f59e0b;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+.reports-head-actions .link-pill {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.reports-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  margin-bottom: 12px;
+}
+
+.rep-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rep-filter-lbl {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.rep-input,
+.rep-select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rep-select {
+  min-width: 210px;
+}
+
+.rep-segmented {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  gap: 2px;
+}
+
+.rep-seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rep-seg-btn.active {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.rep-status-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rep-tab {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rep-tab.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.rep-tab.tab-warn.active {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+.rep-tab.tab-ok.active {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.reports-table th,
+.reports-table td {
+  text-align: left;
+  vertical-align: middle;
+}
+
+.reports-table th:nth-child(6),
+.reports-table td:nth-child(6),
+.reports-table th:nth-child(7),
+.reports-table td:nth-child(7) {
+  text-align: center;
+}
+
+.reports-table .empty-row {
+  text-align: center;
+  padding: 28px 16px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.rep-date-cell {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.rep-type-sub {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: capitalize;
+  color: #2563eb;
+  margin-bottom: 2px;
+}
+
+.rep-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rep-status-pill.st-done {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.rep-status-pill.st-unfinished {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+@media (max-width: 900px) {
+  .reports-head {
+    flex-wrap: wrap;
+  }
 }
 
 /* Responsive */
