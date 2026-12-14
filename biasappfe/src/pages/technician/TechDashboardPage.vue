@@ -28,11 +28,12 @@ const { currentUser } = useAuth();
 const { canAny } = usePermission();
 const { ensureResourcesLoaded, loadedResources } = useMasterStore()
 const dashboardResources = [
-  "jobOrders", "serviceReports", "technicians", "customers", "units", "sparepartRequests",
+  "jobOrders", "deliveryOrders", "serviceReports", "technicians", "customers", "units", "sparepartRequests",
 ]
 // no dashboard loading skeleton on refresh
 const {
   jobOrders,
+  deliveryOrders,
   serviceReports,
   technicians,
   sparepartRequests,
@@ -62,6 +63,7 @@ onMounted(() => {
 
 useAutoRefresh(10000, [
   "jobOrders",
+  "deliveryOrders",
   "serviceReports",
   "technicians",
   "customers",
@@ -97,7 +99,39 @@ const pendingSparepartCount = computed(() =>
 const myJobs = computed(() => {
   const techId = myTechnician.value?.id;
   if (!techId) return [];
-  return jobOrders.value.filter((j) => isTechnicianAssignedToJob(j, techId));
+  const assignedJOs = jobOrders.value.filter((j) => isTechnicianAssignedToJob(j, techId));
+
+  // Include Stand Alone (do_type === 'service') assigned directly via delivery_order.technician_id
+  // even when no JobOrder has been created yet.
+  const linkedDoIds = new Set<string>();
+  for (const j of jobOrders.value) {
+    if (j?.delivery_order_id) linkedDoIds.add(String(j.delivery_order_id));
+    if (j?.delivery_order?.id) linkedDoIds.add(String(j.delivery_order.id));
+  }
+
+  const standaloneDOs = (deliveryOrders?.value || [])
+    .filter((d: any) => {
+      if (String(d?.do_type || '').toLowerCase() !== 'service') return false;
+      if (linkedDoIds.has(String(d.id))) return false;
+      return String(d?.technician_id || '') === String(techId);
+    })
+    .map((d: any) => ({
+      id: `standalone-${d.id}`,
+      job_order_no: d.do_number || `DO-${d.id}`,
+      job_type: 'delivery',
+      status: d.is_completed || d.status === 'delivered' ? 'completed' : (d.status || 'pending'),
+      technician_id: d.technician_id,
+      scheduled_date: d.delivery_date || d.created_at,
+      created_at: d.created_at,
+      instructions: d.notes || d.project_name || '',
+      customer_id: d.customer_id,
+      customer: d.customer || findCustomer(d.customer_id),
+      delivery_order_id: d.id,
+      delivery_order: d,
+      is_adapted_standalone: true,
+    }));
+
+  return [...assignedJOs, ...standaloneDOs];
 });
 
 function getJobScheduledDate(job: any): string {
@@ -276,8 +310,16 @@ function getJobUnitName(job: any): string {
   );
 }
 
-function goToDetail(id: number) {
-  router.push(`/technician/call-services/${id}`);
+function goToDetail(jobOrId: any) {
+  if (jobOrId && typeof jobOrId === 'object') {
+    if (jobOrId.is_adapted_standalone && jobOrId.delivery_order_id) {
+      router.push(`/technician/standalone-service-history/${jobOrId.delivery_order_id}`);
+      return;
+    }
+    router.push(`/technician/call-services/${jobOrId.id}`);
+    return;
+  }
+  router.push(`/technician/call-services/${jobOrId}`);
 }
 
 function getDisplayJobNo(job: any): string {
@@ -625,7 +667,7 @@ function getDisplayJobNo(job: any): string {
           v-for="job in activeJobs"
           :key="job.id"
           class="job-card"
-          @click="goToDetail(job.id)"
+          @click="goToDetail(job)"
         >
           <div class="job-card-header">
             <span class="job-number">{{ getDisplayJobNo(job) }}</span>

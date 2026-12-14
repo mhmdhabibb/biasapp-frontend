@@ -122,7 +122,7 @@ const PAGE_RESOURCE_MAP: Record<string, string[]> = {
   "/superadmin/dashboard": [],
   "/customer-service/dashboard": ["serviceRequests", "jobOrders", "serviceReports", "contractItems", "serviceSpareparts", "warrantyClaims", "rents"],
   "/accounting/dashboard": ["serviceSpareparts", "purchaseOrders", "deliveryOrders", "rentalInvoices", "salesInvoices"],
-  "/technician/dashboard": ["jobOrders", "serviceReports", "technicians", "customers", "units", "sparepartRequests"],
+  "/technician/dashboard": ["jobOrders", "deliveryOrders", "serviceReports", "technicians", "customers", "units", "sparepartRequests"],
 
   // Customer Service Operational Pages
   "/customer-service/rentals": ["rents", "rentalInvoices", "contractItems", "units", "customers", "products", "payments", "technicians", "deliveryOrders", "uoms", "brands", "unitTypes"],
