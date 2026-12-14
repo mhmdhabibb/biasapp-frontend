@@ -32,7 +32,7 @@ const isLoading = ref(false)
 async function loadStandaloneData(force = false) {
   isLoading.value = true
   try {
-    const res: any = await api.get('/delivery-orders/?limit=200', true, !force)
+    const res: any = await api.get('/delivery-orders/?limit=500', true, !force)
     const raw = Array.isArray(res?.data)
       ? res.data
       : Array.isArray(res?.data?.items)
@@ -66,8 +66,9 @@ function isMyStandalone(d: any): boolean {
   const techId = myTechId.value ? String(myTechId.value) : ''
   const userId = currentUser.value?.id ? String(currentUser.value.id) : ''
   const dTechId = d?.technician_id ? String(d.technician_id) : ''
+  const dTechUserId = d?.technician?.user_id ? String(d.technician.user_id) : ''
   if (!techId && !userId) return false
-  if ((techId && dTechId === techId) || (userId && dTechId === userId)) return true
+  if ((techId && dTechId === techId) || (userId && (dTechId === userId || dTechUserId === userId))) return true
   const jo = findJobOrderForDO(d?.id)
   if (jo && isTechnicianAssignedToJob(jo, techId)) {
     return true

@@ -109,17 +109,22 @@ const myJobs = computed(() => {
     if (j?.delivery_order?.id) linkedDoIds.add(String(j.delivery_order.id));
   }
 
+  const userId = currentUser.value?.id ? String(currentUser.value.id) : '';
   const standaloneDOs = (deliveryOrders?.value || [])
     .filter((d: any) => {
       if (String(d?.do_type || '').toLowerCase() !== 'service') return false;
       if (linkedDoIds.has(String(d.id))) return false;
-      return String(d?.technician_id || '') === String(techId);
+      const dTechId = String(d?.technician_id || '');
+      const dTechUserId = String(d?.technician?.user_id || '');
+      return dTechId === String(techId) || (userId !== '' && (dTechId === userId || dTechUserId === userId));
     })
     .map((d: any) => ({
       id: `standalone-${d.id}`,
       job_order_no: d.do_number || `DO-${d.id}`,
       job_type: 'delivery',
-      status: d.is_completed || d.status === 'delivered' ? 'completed' : (d.status || 'pending'),
+      status: d.is_completed || d.status === 'delivered'
+        ? 'completed'
+        : (d.status === 'pending' || !d.status ? 'assigned' : d.status),
       technician_id: d.technician_id,
       scheduled_date: d.delivery_date || d.created_at,
       created_at: d.created_at,
