@@ -1075,12 +1075,12 @@ function computeUnitName(
 
   if (isPrintOrCopy) {
     const tech = (printTech || "").trim();
-    return [typeName, tech, validBrand, validModel]
+    return [validBrand, typeName, tech, validModel]
       .filter(Boolean)
       .join(" ")
       .trim();
   } else {
-    return [typeName, validBrand, validModel].filter(Boolean).join(" ").trim();
+    return [validBrand, typeName, validModel].filter(Boolean).join(" ").trim();
   }
 }
 
