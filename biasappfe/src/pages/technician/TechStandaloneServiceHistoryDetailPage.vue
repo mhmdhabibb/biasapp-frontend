@@ -1120,7 +1120,7 @@ onMounted(async () => {
             <div class="text-xs text-muted mt-xs">Tanda tangan customer (dari master/pengaturan awal)</div>
           </div>
           <div v-else :style="{ pointerEvents: isEditable ? 'auto' : 'none' }">
-            <SignaturePad v-model="form.customer_signature" height="150px" />
+            <SignaturePad v-model="form.customer_signature" height="150px" allow-image-upload />
           </div>
         </div>
       </div>

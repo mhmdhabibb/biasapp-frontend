@@ -275,13 +275,13 @@ async function markDelivered(row: any) {
           <label class="form-label">Technician Name</label>
           <input v-model="form.technician_name" type="text" class="form-input" placeholder="Technician name">
           <label class="form-label mt-sm">Technician Signature</label>
-          <SignaturePad v-model="form.technician_signature" height="150px" />
+          <SignaturePad v-model="form.technician_signature" height="150px" allow-image-upload />
         </div>
         <div class="form-group" style="flex: 1;">
           <label class="form-label">Customer / PIC Name</label>
           <input v-model="form.customer_name" type="text" class="form-input" placeholder="Customer PIC name">
           <label class="form-label mt-sm">Customer Signature</label>
-          <SignaturePad v-model="form.customer_signature" height="150px" />
+          <SignaturePad v-model="form.customer_signature" height="150px" allow-image-upload />
         </div>
       </div>
     </FormModal>

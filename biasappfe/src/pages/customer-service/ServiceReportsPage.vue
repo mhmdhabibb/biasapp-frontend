@@ -2315,11 +2315,11 @@ function printTable() {
       <div class="form-row mt-3">
         <div class="form-group">
           <label class="form-label">Technician Signature</label>
-          <SignaturePad v-model="form.technician_signature" height="150px" />
+          <SignaturePad v-model="form.technician_signature" height="150px" allow-image-upload />
         </div>
         <div class="form-group">
           <label class="form-label">Customer Signature</label>
-          <SignaturePad v-model="form.customer_signature" height="150px" />
+          <SignaturePad v-model="form.customer_signature" height="150px" allow-image-upload />
         </div>
       </div>
     </FormModal>

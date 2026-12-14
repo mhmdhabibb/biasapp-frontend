@@ -620,7 +620,7 @@ async function saveForm() {
                   <span class="text-xs text-muted">Tanda tangan digital</span>
                 </div>
                 <div class="sig-pad-box">
-                  <SignaturePad v-model="form.customer_signature" height="150px" />
+                  <SignaturePad v-model="form.customer_signature" height="150px" allow-image-upload />
                 </div>
               </div>
             </div>

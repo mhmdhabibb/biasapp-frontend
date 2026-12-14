@@ -495,7 +495,7 @@ async function saveSignatures() {
               <label class="form-label mt-sm">Customer / PIC Name <span class="text-danger">*</span></label>
               <input v-model="form.customer_name" type="text" class="form-input" placeholder="Customer PIC name">
               <label class="form-label mt-sm">Customer Signature <span class="text-danger">*</span></label>
-              <SignaturePad v-model="form.customer_signature" height="180px" />
+              <SignaturePad v-model="form.customer_signature" height="180px" allow-image-upload />
             </div>
             <div class="signature-field">
               <label class="form-label">Technician Name</label>
