@@ -478,7 +478,7 @@ watch(masterDoCustomerSignature, (sig) => {
 
 const isDeliveryFormCompleted = computed(() => {
   const f = doForm.value
-  return !!(f.action || '').trim() && f.is_completed && !!f.customer_signature && !!f.technician_signature && !!(f.customer_name || '').trim()
+  return !!(f.action || '').trim() && f.is_completed && !!(f.customer_name || '').trim()
 })
 
 function handlePhotoFile(e: Event, type: 'before' | 'progress' | 'after' = 'after') {
@@ -625,7 +625,7 @@ function initCompleteDeliveryJob() {
     return
   }
   if (!isDeliveryFormCompleted.value) {
-    toast.warning('Please complete the service history form first (action, foto, tested, completed + signatures).')
+    toast.warning('Please complete the form first (action, completed, and customer name).')
     return
   }
   showCompleteDeliveryConfirm.value = true
@@ -1665,7 +1665,7 @@ async function handleDownloadSavedAttachment(att: any) {
               <div v-if="!isLeadTech && job?.technician_id" style="margin-top: 4px; display: inline-flex; align-items: center; gap: 4px;" class="badge badge-warning">
                 Anggota (Kepala: {{ findTechnician(job.technician_id)?.user?.name || findTechnician(job.technician_id)?.name || 'Lead' }})
               </div>
-              <label class="form-label mt-sm">Technician Signature <span v-if="isLeadTech" class="text-danger">*</span></label>
+              <label class="form-label mt-sm">Technician Signature <span class="text-muted" style="font-weight: 400; font-size: 11px;">(Opsional)</span></label>
               <div v-if="isLeadTech">
                 <SignaturePad
                   v-model="doForm.technician_signature"
@@ -1686,7 +1686,7 @@ async function handleDownloadSavedAttachment(att: any) {
             <div class="form-group" style="flex: 1;">
               <label class="form-label">Customer / PIC Name <span v-if="isEditable && !hasMasterDoCustomerSignature" class="text-danger">*</span></label>
               <input v-model="doForm.customer_name" type="text" class="form-input" :readonly="hasMasterDoCustomerSignature" :disabled="!isEditable || hasMasterDoCustomerSignature" placeholder="Customer PIC name">
-              <label class="form-label mt-sm">Customer Signature <span v-if="isEditable" class="text-danger">*</span> <span class="text-muted" style="font-weight: 400; font-size: 11px;">(Wajib TTD User &amp; Stamp Perusahaan)</span></label>
+              <label class="form-label mt-sm">Customer Signature <span class="text-muted" style="font-weight: 400; font-size: 11px;">(Opsional)</span></label>
               <div v-if="hasMasterDoCustomerSignature" style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px; text-align: center; background: #fff; pointer-events: none;">
                 <img :src="masterDoCustomerSignature" alt="Customer Signature" style="max-height: 120px;" />
                 <div class="text-xs text-muted mt-xs">Tanda tangan customer (dari master/pengaturan awal)</div>
