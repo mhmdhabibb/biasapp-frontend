@@ -286,7 +286,7 @@ function buildCtx(item: any): ReportCtx {
       : "-",
     contract:
       masterStore.findContractItem(item.contract_item_id) || contractByUnit,
-    isCopier: !!u.is_copier || (u.model || '').toLowerCase().includes('copier') || (item.service_type || '').toLowerCase() === 'copier',
+    isCopier: Boolean(u.is_copier ?? doi?.is_copier),
     isComputer:
       !!u.is_computer ||
       !!item.is_computer ||
@@ -716,7 +716,7 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
               ? ' <span style="display:inline-block;border:1px solid #15803d;color:#15803d;border-radius:3px;padding:1px 5px;font-size:9px;font-weight:700;margin-left:4px;">FIRST INSTALLATION</span>'
               : ""
           }</td>
-          <td class="right-col"></td>
+          <td class="right-col">TRANSACTION DATE : ${ctx.dateStr}</td>
         </tr>
       </table>
       <div class="section-title">CUSTOMER DETAIL</div>
@@ -731,7 +731,7 @@ function serviceReportBody(item: any, ctx: ReportCtx): string {
       <div class="section-title">PRODUCT DETAIL</div>
       <table class="data-table">
         <tr><td class="label-col">Brand</td><td class="val-col">${ctx.brandName || ctx.brand?.name || "-"}</td></tr>
-        <tr><td class="label-col">Product Type</td><td class="val-col">${ctx.isComputer ? "Computer/Desktop" : ctx.isCopier ? "Photocopy" : ctx.isSparepart ? "Sparepart / Consumable" : "Printer / Non-Photocopy"}</td></tr>
+        <tr><td class="label-col">Product Type</td><td class="val-col">${ctx.isCopier ? "Photocopy" : "Non-Photocopy"}</td></tr>
         <tr><td class="label-col">Model/Type</td><td class="val-col">${ctx.modelName || "-"}</td></tr>
         <tr><td class="label-col">Serial Number</td><td class="val-col">${ctx.serialNo || "-"}</td></tr>
         <tr><td class="label-col" style="min-height: 38px;">Problem</td><td class="val-col">${formatMachineProblem(item) || "-"}</td></tr>
