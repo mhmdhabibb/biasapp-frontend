@@ -31,10 +31,12 @@ const {
   findProduct,
   formatUnitDisplayName,
   ensureResourcesLoaded,
+  refreshOnly,
 } = masterStore
 
 onMounted(() => {
   ensureResourcesLoaded(route.path)
+  void refreshOnly(['jobOrders', 'deliveryOrders'], false)
 })
 
 useAutoRefresh(15000, ["jobOrders", "deliveryOrders", "serviceReports", "technicians", "customers", "units", "products"])
@@ -54,11 +56,14 @@ const myJobs = computed(() => {
     return isTechnicianAssignedToJob(j, techId)
   })
 
-  // Track service_report_id already present in jobOrders to avoid duplicates
+  // Track service_report_id & delivery_order_id already present in jobOrders to avoid duplicates
   const existingSrIds = new Set<string>()
+  const existingDoIds = new Set<string>()
   for (const j of filteredJOs) {
     if (j.service_report_id) existingSrIds.add(String(j.service_report_id))
     if (j.service_report?.id) existingSrIds.add(String(j.service_report.id))
+    if (j.delivery_order_id) existingDoIds.add(String(j.delivery_order_id))
+    if (j.delivery_order?.id) existingDoIds.add(String(j.delivery_order.id))
   }
 
   // 2. Service Reports yang di-assign khusus ke teknisi yang login
@@ -90,7 +95,32 @@ const myJobs = computed(() => {
     }
   })
 
-  return [...filteredJOs, ...additionalSRs].sort((a: any, b: any) => {
+  // 3. Standalone Service History (delivery_orders dengan do_type === 'service') yang belum punya job_order
+  const userId = currentUser.value?.id ? String(currentUser.value.id) : ''
+  const additionalStandaloneDOs = (deliveryOrders.value || []).filter((d: any) => {
+    if (String(d?.do_type || '').toLowerCase() !== 'service') return false
+    if (existingDoIds.has(String(d.id))) return false
+    const dTechId = d?.technician_id ? String(d.technician_id) : ''
+    const dTechUserId = d?.technician?.user_id ? String(d.technician.user_id) : ''
+    return (techId && dTechId === String(techId)) || (userId && (dTechId === userId || dTechUserId === userId))
+  }).map((d: any) => ({
+    id: d.id,
+    job_order_no: d.do_number || `DO-${d.id}`,
+    job_type: 'service',
+    status: d.status || 'pending',
+    technician_id: d.technician_id,
+    technician: d.technician || findTechnician(d.technician_id),
+    scheduled_date: d.delivery_date || d.created_at,
+    created_at: d.created_at,
+    instructions: d.notes || d.project_name || '',
+    customer_id: d.customer_id,
+    customer: d.customer || findCustomer(d.customer_id),
+    delivery_order_id: d.id,
+    delivery_order: d,
+    is_standalone_do: true,
+  }))
+
+  return [...filteredJOs, ...additionalSRs, ...additionalStandaloneDOs].sort((a: any, b: any) => {
     const da = new Date(jobDate(a)).getTime() || 0
     const db = new Date(jobDate(b)).getTime() || 0
     return da - db
@@ -160,7 +190,8 @@ function clearSlaFilter() {
 
 function isDeliveryJob(job: any): boolean {
   if (!job) return false
-  if (job.is_adapted_sr) return false
+  if (job.is_adapted_sr || job.is_standalone_do) return false
+  if (String(job.delivery_order?.do_type || '').toLowerCase() === 'service') return false
   if (job.delivery_order_id) return true
   if (String(job.job_type || '').toLowerCase() === 'delivery') return true
   const d = job.delivery_order
@@ -188,6 +219,7 @@ function getJobTypeBadgeClass(job: any): string {
 
 function getJobTypeLabel(job: any): string {
   if (!job) return '-'
+  if (job.is_standalone_do || String(job.delivery_order?.do_type || '').toLowerCase() === 'service') return 'SERVICE HISTORY'
   const jt = String(job.job_type || '').toLowerCase()
   if (jt === 'survey' || isSurveyJob(job)) return 'SURVEY'
   if (jt === 'delivery' || isDeliveryJob(job)) return 'DELIVERY'
@@ -467,7 +499,12 @@ const filterStatusOptions = [
   { value: 'cancelled', label: 'Cancelled' },
 ]
 
-function goToDetail(id: number) {
+function goToDetail(job: any) {
+  if (job?.is_standalone_do) {
+    router.push(`/technician/standalone-service-history/${job.id}`)
+    return
+  }
+  const id = typeof job === 'object' ? job.id : job
   router.push(`/technician/call-services/${id}`)
 }
 
@@ -899,7 +936,7 @@ async function handleDownloadRowJob(job: any) {
               </td>
               <td style="text-align: center;">
                 <div class="action-buttons-group">
-                  <button class="btn btn-sm btn-primary" @click="goToDetail(job.id)" title="Detail & Kerjakan">
+                  <button class="btn btn-sm btn-primary" @click="goToDetail(job)" title="Detail & Kerjakan">
                     Detail
                   </button>
                   <button
@@ -946,7 +983,7 @@ async function handleDownloadRowJob(job: any) {
           v-for="job in paginatedJobs"
           :key="job.id"
           class="mobile-job-card"
-          @click="goToDetail(job.id)"
+          @click="goToDetail(job)"
         >
           <div class="mobile-job-header">
             <span class="mobile-job-no">{{ jobRefNo(job) }}</span>
@@ -990,7 +1027,7 @@ async function handleDownloadRowJob(job: any) {
               <button class="btn btn-sm btn-outline" @click.stop="handleDownloadRowJob(job)" :disabled="downloadingJobId === job.id">
                 📥 PDF
               </button>
-              <button class="btn btn-sm btn-primary" @click.stop="goToDetail(job.id)">
+              <button class="btn btn-sm btn-primary" @click.stop="goToDetail(job)">
                 Detail →
               </button>
             </div>
