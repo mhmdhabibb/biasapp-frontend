@@ -990,12 +990,7 @@ async function createStandalone() {
     const timeIn = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
     // Warisi Project Name dari CS (lewati '-' peninggalan data lama).
     const pickName = (...vals: any[]) => vals.map((v) => String(v || '').trim()).find((v) => v && v !== '-') || ''
-    let finalProjectName = pickName(d?.project_name, sr?.project_name, job.value?.service_request?.project_name)
-    if (!finalProjectName && isDeliveryJob.value) {
-      const summary = productSummary(d)
-      const addr = resolvedDeliveryAddress.value !== '-' ? resolvedDeliveryAddress.value : (d?.delivery_address || sr?.customer?.address || '')
-      finalProjectName = addr ? `Pengantaran ${summary} ke ${addr}` : `Pengantaran ${summary}`
-    }
+    const finalProjectName = pickName(d?.project_name, sr?.project_name, job.value?.service_request?.project_name)
 
     const masterCust = custId ? findCustomer(custId) : null
     const newDo = await resources.deliveryOrders.create({
@@ -1691,7 +1686,7 @@ async function handleDownloadSavedAttachment(att: any) {
             <div class="form-group" style="flex: 1;">
               <label class="form-label">Customer / PIC Name <span v-if="isEditable && !hasMasterDoCustomerSignature" class="text-danger">*</span></label>
               <input v-model="doForm.customer_name" type="text" class="form-input" :readonly="hasMasterDoCustomerSignature" :disabled="!isEditable || hasMasterDoCustomerSignature" placeholder="Customer PIC name">
-              <label class="form-label mt-sm">Customer Signature <span v-if="isEditable" class="text-danger">*</span></label>
+              <label class="form-label mt-sm">Customer Signature <span v-if="isEditable" class="text-danger">*</span> <span class="text-muted" style="font-weight: 400; font-size: 11px;">(Wajib TTD User &amp; Stamp Perusahaan)</span></label>
               <div v-if="hasMasterDoCustomerSignature" style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px; text-align: center; background: #fff; pointer-events: none;">
                 <img :src="masterDoCustomerSignature" alt="Customer Signature" style="max-height: 120px;" />
                 <div class="text-xs text-muted mt-xs">Tanda tangan customer (dari master/pengaturan awal)</div>

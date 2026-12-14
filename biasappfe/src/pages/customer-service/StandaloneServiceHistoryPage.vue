@@ -194,8 +194,9 @@ const technicianOptions = computed(() => [
   })),
 ])
 const customerCategoryOptions = [
-  { value: 'Corporate', label: 'Corporate' },
-  { value: 'Government', label: 'Government' },
+  { value: 'Sell', label: 'Sell — Pengadaan Barang' },
+  { value: 'Rental', label: 'Rental — Mesin Fotocopy Sewa' },
+  { value: 'Service External', label: 'Service External — Hanya Service di Kita' },
 ]
 
 // ══════════════════════════════════════════════════
@@ -207,7 +208,7 @@ const isSaving = ref(false)
 
 const form = reactive({
   customer_id: null as any,
-  customer_category: 'Stand Alone' as string,
+  customer_category: 'Sell' as string,
   project_name: '',
   delivery_address: '',
   recipient_name: '',
@@ -226,10 +227,6 @@ watch(
       if (!form.delivery_address) form.delivery_address = cust.address || ''
       if (!form.recipient_name) form.recipient_name = cust.pic_name || cust.company_name || cust.name || ''
       if (!form.recipient_phone) form.recipient_phone = cust.phone || ''
-      form.customer_category = 'Stand Alone'
-      if (!form.project_name && form.delivery_address) {
-        form.project_name = `Pengantaran Unit ke ${form.delivery_address}`
-      }
     }
   }
 )
@@ -237,7 +234,7 @@ watch(
 function resetForm() {
   Object.assign(form, {
     customer_id: null,
-    customer_category: 'Stand Alone',
+    customer_category: 'Sell',
     project_name: '',
     delivery_address: '',
     recipient_name: '',
@@ -275,6 +272,10 @@ async function handleSubmit() {
     toast.warning('Pilih customer dulu.')
     return
   }
+  if (!form.delivery_date) {
+    toast.warning('Tanggal wajib diisi.')
+    return
+  }
   isSaving.value = true
   try {
     if (editingItem.value) {
@@ -309,7 +310,7 @@ async function handleSubmit() {
         do_type: 'service',
         status: 'pending',
         customer_id: form.customer_id,
-        customer_category: form.customer_category || 'Stand Alone',
+        customer_category: form.customer_category || 'Sell',
         project_name: form.project_name,
         delivery_address: form.delivery_address,
         recipient_name: form.recipient_name || cust?.pic_name || cust?.company_name || '',
@@ -749,37 +750,38 @@ defineExpose({ openAdd, exportPdf, exportExcel })
     <FormModal :open="showModal" :title="editingItem ? 'Edit Customer Detail' : 'Buat Service History Mandiri'" max-width="640px" @close="showModal = false" @submit="handleSubmit">
       <div class="section-title">Customer Detail — diisi CS</div>
       <div class="form-group">
-        <label class="form-label">Customer <span class="text-danger">*</span></label>
-        <CustomSelect v-model="form.customer_id" :options="customerOptions" placeholder="-- Pilih Customer --" class="form-select" />
+        <label class="form-label">Company Name <span class="text-danger">*</span></label>
+        <CustomSelect v-model="form.customer_id" :options="customerOptions" placeholder="-- Pilih Customer (Nama Perusahaan Lengkap) --" class="form-select" />
+        <span class="form-hint" style="font-size: 11px; color: var(--color-text-muted);">Gunakan nama perusahaan selengkap-lengkapnya, misal: Badan Perencanaan Pembangunan Daerah Kota Batam (Bappeda Kota Batam).</span>
       </div>
       <div class="form-group">
         <label class="form-label">Project Name</label>
-        <input v-model="form.project_name" type="text" class="form-input" placeholder="Pengantaran [Nama Produk / Unit] ke [Alamat Penerima]" />
+        <input v-model="form.project_name" type="text" class="form-input" placeholder="Contoh: Pengadaan Printer" />
       </div>
       <div class="form-row">
         <div class="form-group">
           <label class="form-label">Customer Type</label>
-          <input value="Stand Alone" type="text" class="form-input" readonly disabled title="Otomatis mengikuti jenis transaksi Stand Alone" />
+          <CustomSelect v-model="form.customer_category" :options="customerCategoryOptions" placeholder="-- Pilih Customer Type --" class="form-select" />
           <span class="form-hint" style="font-size: 11px; color: var(--color-text-muted);">
-            Otomatis mengikuti jenis transaksi (Stand Alone).
+            Menjelaskan tipe barang yang diantar (Sell / Rental / Service External).
           </span>
         </div>
         <div class="form-group">
-          <label class="form-label">Tanggal Kunjungan</label>
-          <input v-model="form.delivery_date" type="date" class="form-input" />
+          <label class="form-label">Tanggal <span class="text-danger">*</span></label>
+          <input v-model="form.delivery_date" type="date" class="form-input" required />
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label">Alamat Instalasi / Kunjungan</label>
-        <textarea v-model="form.delivery_address" class="form-textarea" rows="2" placeholder="Alamat lengkap customer..."></textarea>
+        <label class="form-label">Alamat Customer / Lokasi Penempatan</label>
+        <textarea v-model="form.delivery_address" class="form-textarea" rows="2" placeholder="Alamat lengkap customer & lokasi penempatan (misal: di lain tempat / rumah dinas)..."></textarea>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label class="form-label">Nama PIC / Penerima</label>
-          <input v-model="form.recipient_name" type="text" class="form-input" placeholder="Nama PIC" />
+          <label class="form-label">Personal In Charge (Nama PIC)</label>
+          <input v-model="form.recipient_name" type="text" class="form-input" placeholder="Nama PIC (bukan nama penerima barang)" />
         </div>
         <div class="form-group">
-          <label class="form-label">No. HP PIC</label>
+          <label class="form-label">Telepon (No. PIC)</label>
           <input v-model="form.recipient_phone" type="text" class="form-input" placeholder="08xx..." />
         </div>
       </div>

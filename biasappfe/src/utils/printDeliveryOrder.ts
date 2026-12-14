@@ -390,6 +390,7 @@ export async function getDeliveryOrderHtml(item: any, autoPrint: boolean = false
             </div>
             <div class="sig-box">
               <div class="sig-title">Received By,</div>
+              <div style="font-size: 9px; color: #64748b; margin-top: 2px;">(Wajib TTD User &amp; Stamp Perusahaan)</div>
               <div class="sig-space">
                 ${isValidSignature(custSig) ? `<img src="${custSig}" class="sig-img" alt="Signature" />` : ''}
               </div>

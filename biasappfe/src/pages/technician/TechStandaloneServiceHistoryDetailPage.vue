@@ -140,7 +140,7 @@ function formatTimeWithDate(timeStr: string, dateStr: string) {
 const hasItem = computed(() => ((item.value as any)?.delivery_order_items || []).length > 0)
 
 const isCompleted = computed(() =>
-  !!(form.action || '').trim() && !!form.customer_signature && !!form.technician_signature && !!(form.customer_name || '').trim() && !!form.photo_before && hasItem.value,
+  !!(form.action || '').trim() && !!form.photo_before && hasItem.value,
 )
 
 function handlePhotoFile(e: Event, type: 'before' | 'progress' | 'after') {
@@ -470,7 +470,6 @@ async function addItem(keepOpen = false) {
       remarks: (itemForm.remarks || '').trim(),
     }
 
-    const wasEmpty = ((item.value as any)?.delivery_order_items || []).length === 0
     let addedLabels: string[] = []
 
     if (editingItemId.value && editingItemOriginal.value) {
@@ -517,16 +516,6 @@ async function addItem(keepOpen = false) {
       }
       await resources.deliveryOrderItems.create(itemPayload)
       addedLabels.push(itemLabel(itemPayload))
-    }
-
-    const label = addedLabels[0] || 'Item'
-    if (!editingItemId.value && wasEmpty) {
-      const curProjectName = String(item.value?.project_name || '').trim()
-      const address = item.value?.delivery_address || customer.value?.address || ''
-      if (!curProjectName || curProjectName === '-' || curProjectName === 'Pengantaran Unit' || curProjectName.startsWith('Pengantaran Unit ke') || curProjectName.toLowerCase().includes('service laptop')) {
-        const newProjectName = address ? `Pengantaran ${label} ke ${address}` : `Pengantaran ${label}`
-        await resources.deliveryOrders.update(id, { project_name: newProjectName })
-      }
     }
 
     await refreshCurrentDO()
@@ -731,7 +720,7 @@ function confirmCompleteForm() {
     return
   }
   if (!isCompleted.value) {
-    toast.warning('Lengkapi dulu: minimal 1 unit/produk + action + tanda tangan + foto awal.')
+    toast.warning('Lengkapi dulu: minimal 1 unit/produk + action + foto awal.')
     return
   }
   showCompleteConfirm.value = true
@@ -1104,7 +1093,7 @@ onMounted(async () => {
           <div v-if="!isLeadTech && (item?.technician_id || linkedJob?.technician_id)" style="margin-top: 4px; display: inline-flex; align-items: center; gap: 4px;" class="badge badge-warning">
             Anggota (Kepala: {{ findTechnician(linkedJob?.technician_id || item?.technician_id)?.user?.name || findTechnician(linkedJob?.technician_id || item?.technician_id)?.name || 'Lead' }})
           </div>
-          <label class="form-label mt-sm">Technician Signature <span v-if="isLeadTech" class="text-danger">*</span></label>
+          <label class="form-label mt-sm">Technician Signature <span class="text-muted" style="font-weight: 400; font-size: 12px;">(Opsional)</span></label>
           <div v-if="isLeadTech" :style="{ pointerEvents: isEditable ? 'auto' : 'none' }">
             <SignaturePad
               v-model="form.technician_signature"
@@ -1123,9 +1112,9 @@ onMounted(async () => {
           </div>
         </div>
         <div class="form-group" style="flex: 1;">
-          <label class="form-label">Customer / PIC Name <span v-if="isEditable && !hasMasterCustomerSignature" class="text-danger">*</span></label>
+          <label class="form-label">Customer / PIC Name <span class="text-muted" style="font-weight: 400; font-size: 12px;">(Opsional)</span></label>
           <input v-model="form.customer_name" type="text" class="form-input" :readonly="hasMasterCustomerSignature" :disabled="!isEditable || hasMasterCustomerSignature" :placeholder="hasMasterCustomerSignature ? '' : 'Nama PIC customer'" />
-          <label class="form-label mt-sm">Customer Signature <span v-if="isEditable" class="text-danger">*</span></label>
+          <label class="form-label mt-sm">Customer Signature <span class="text-muted" style="font-weight: 400; font-size: 12px;">(Opsional — tidak wajib TTD untuk Service History)</span></label>
           <div v-if="hasMasterCustomerSignature" style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px; text-align: center; background: #fff; pointer-events: none;">
             <img :src="masterCustomerSignature" alt="Customer Signature" style="max-height: 120px;" />
             <div class="text-xs text-muted mt-xs">Tanda tangan customer (dari master/pengaturan awal)</div>

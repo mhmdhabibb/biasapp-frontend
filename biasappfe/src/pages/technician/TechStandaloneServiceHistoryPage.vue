@@ -184,6 +184,7 @@ async function removeStandalone(row: any) {
 const showEditModal = ref(false)
 const editingRow = ref<any>(null)
 const editForm = reactive({
+  customer_category: 'Sell',
   delivery_address: '',
   recipient_name: '',
   recipient_phone: '',
@@ -192,11 +193,17 @@ const editForm = reactive({
   delivery_date: '',
   technician_id: null as string | null,
 })
+const customerCategoryOptions = [
+  { value: 'Sell', label: 'Sell — Pengadaan Barang' },
+  { value: 'Rental', label: 'Rental — Mesin Fotocopy Sewa' },
+  { value: 'Service External', label: 'Service External — Hanya Service di Kita' },
+]
 const editSaving = ref(false)
 
 function openEditModal(row: any) {
   editingRow.value = row
   Object.assign(editForm, {
+    customer_category: row.customer_category || 'Sell',
     delivery_address: row.delivery_address || '',
     recipient_name: row.recipient_name || '',
     recipient_phone: row.recipient_phone || '',
@@ -217,9 +224,14 @@ const techOptions = computed(() =>
 
 async function saveEdit() {
   if (!editingRow.value) return
+  if (!editForm.delivery_date) {
+    toast.warning('Tanggal wajib diisi.')
+    return
+  }
   editSaving.value = true
   try {
     const payload: any = {
+      customer_category: editForm.customer_category,
       delivery_address: editForm.delivery_address,
       recipient_name: editForm.recipient_name,
       recipient_phone: editForm.recipient_phone,
@@ -594,23 +606,27 @@ async function saveAssign() {
           <div class="edit-form-grid">
             <div class="form-group">
               <label>Project Name</label>
-              <input v-model="editForm.project_name" class="form-control" placeholder="Project name" />
+              <input v-model="editForm.project_name" class="form-control" placeholder="Contoh: Pengadaan Printer" />
             </div>
             <div class="form-group">
-              <label>Delivery Date</label>
-              <input type="date" v-model="editForm.delivery_date" class="form-control" />
+              <label>Customer Type</label>
+              <CustomSelect v-model="editForm.customer_category" :options="customerCategoryOptions" placeholder="-- Pilih Customer Type --" />
             </div>
             <div class="form-group">
-              <label>Recipient Name</label>
-              <input v-model="editForm.recipient_name" class="form-control" placeholder="Nama penerima" />
+              <label>Tanggal <span class="text-danger">*</span></label>
+              <input type="date" v-model="editForm.delivery_date" class="form-control" required />
             </div>
             <div class="form-group">
-              <label>Recipient Phone</label>
-              <input v-model="editForm.recipient_phone" class="form-control" placeholder="No. HP" />
+              <label>Personal In Charge (Nama PIC)</label>
+              <input v-model="editForm.recipient_name" class="form-control" placeholder="Nama PIC (bukan nama penerima barang)" />
+            </div>
+            <div class="form-group">
+              <label>Telepon (No. PIC)</label>
+              <input v-model="editForm.recipient_phone" class="form-control" placeholder="No. HP PIC" />
             </div>
             <div class="form-group full-width">
-              <label>Installation Address</label>
-              <textarea v-model="editForm.delivery_address" class="form-control" rows="2" placeholder="Alamat instalasi lengkap"></textarea>
+              <label>Alamat Customer / Lokasi Penempatan</label>
+              <textarea v-model="editForm.delivery_address" class="form-control" rows="2" placeholder="Alamat lengkap customer & lokasi penempatan (misal: di lain tempat / rumah dinas)"></textarea>
             </div>
             <div class="form-group" v-if="!isRowCompleted(editingRow)">
               <label>Technician</label>

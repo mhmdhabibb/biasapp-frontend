@@ -103,6 +103,7 @@ const showEdit = ref(false)
 const showDelete = ref(false)
 const editForm = reactive({
   do_number: '',
+  project_name: '',
   delivery_date: '',
   recipient_name: '',
   recipient_phone: '',
@@ -161,6 +162,7 @@ function openEdit(item: ProcurementDeliveryOrder) {
   editingItem.value = item
   Object.assign(editForm, {
     do_number: item.do_number || '',
+    project_name: (item as any).project_name || '',
     delivery_date: item.delivery_date ? new Date(item.delivery_date).toISOString().slice(0, 10) : '',
     recipient_name: item.recipient_name || '',
     recipient_phone: item.recipient_phone || '',
@@ -176,6 +178,7 @@ async function saveDeliveryOrder() {
   try {
     await resources.update('deliveryOrders', String(editingItem.value.id), {
       do_number: editForm.do_number ? editForm.do_number.trim() : undefined,
+      project_name: editForm.project_name,
       delivery_date: editForm.delivery_date ? `${editForm.delivery_date}T00:00:00Z` : undefined,
       recipient_name: editForm.recipient_name,
       recipient_phone: editForm.recipient_phone,
@@ -488,6 +491,10 @@ function handleReceiveDO(doItem: ProcurementDeliveryOrder) {
         <label class="form-label" for="do-number">Nomor Surat Jalan (DO Number) *</label>
         <input id="do-number" v-model="editForm.do_number" type="text" class="form-input" placeholder="Contoh: Bi/DO/0125/XI-2026" required style="font-family: monospace;">
         <small style="font-size: 11px; color: var(--color-text-muted); display: block; margin-top: 4px;">Ubah nomor DO untuk mencocokkan dengan nomor dokumen fisik sebenarnya.</small>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="do-project-name">Project Name</label>
+        <input id="do-project-name" v-model="editForm.project_name" type="text" class="form-input" placeholder="Contoh: Pengadaan Printer">
       </div>
       <div class="form-group">
         <label class="form-label" for="do-delivery-date">Delivery Date</label>

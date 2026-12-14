@@ -120,6 +120,23 @@ function fmtTime(v: any): string {
   return s;
 }
 
+function isStandaloneServiceRequest(item: any): boolean {
+  const relatedRecords = [
+    item,
+    item?.delivery_order,
+    item?.job_order,
+    item?.job_order?.delivery_order,
+    item?.service_request,
+    item?.job_order?.service_request,
+  ];
+
+  return relatedRecords.some((record) =>
+    String(record?.customer_category || "").trim().toLowerCase() === "stand alone" ||
+    String(record?.do_type || "").trim().toLowerCase() === "service" ||
+    record?.is_standalone === true,
+  );
+}
+
 function buildCtx(item: any): ReportCtx {
   const masterStore = useMasterStore();
 
@@ -266,6 +283,8 @@ function buildCtx(item: any): ReportCtx {
     "-"
   ).trim();
 
+  const transactionCustomerType = resolveTransactionCustomerType(item, masterStore);
+
   return {
     masterStore,
     customer,
@@ -280,7 +299,10 @@ function buildCtx(item: any): ReportCtx {
     custPhone,
     picName,
     custAddress,
-    custCategory: resolveTransactionCustomerType(item, masterStore),
+    custCategory:
+      isStandaloneServiceRequest(item) || transactionCustomerType === "Stand Alone"
+        ? "First Installation"
+        : transactionCustomerType,
     dateStr: rawDate
       ? new Date(rawDate).toLocaleDateString("en-GB")
       : "-",
