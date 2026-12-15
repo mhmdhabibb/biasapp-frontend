@@ -194,9 +194,16 @@ const editingItemId = ref<string | null>(null)
 const editingItemOriginal = ref<any>(null)
 const sessionAddedLabels = ref<string[]>([])
 
+const itemCustomerCategoryOptions = [
+  { value: 'Sell', label: 'Sell — Pengadaan Barang' },
+  { value: 'Rental', label: 'Rental — Mesin Fotocopy Sewa' },
+  { value: 'Service External', label: 'Service External — Hanya Service di Kita' },
+]
+
 const itemForm = reactive({
   category: 'unit' as 'unit' | 'product',
   source: 'db' as 'db' | 'manual',
+  customer_category: 'Sell' as string,
   unit_id: null as any,
   unit_ids: [] as string[],
   product_id: null as any,
@@ -244,6 +251,7 @@ async function ensureModalDropdownData() {
 
 function resetItemEntryFields() {
   Object.assign(itemForm, {
+    customer_category: item.value?.customer_category || 'Sell',
     unit_id: null,
     unit_ids: [],
     product_id: null,
@@ -333,6 +341,7 @@ async function openEditItemModal(it: any) {
     itemForm.warranty_status = it.warranty_status || ''
     itemForm.warranty_expired_date = it.warranty_expired_date ? String(it.warranty_expired_date).slice(0, 10) : ''
   }
+  itemForm.customer_category = it.customer_category || item.value?.customer_category || 'Sell'
   itemForm.qty = Number(it.qty) > 0 ? Number(it.qty) : 1
   itemForm.remarks = it.remarks || ''
   showItemModal.value = true
@@ -466,6 +475,7 @@ async function addItem(keepOpen = false) {
       warranty_expired_date: (isManualUnit || isExternalSavedUnit) && itemForm.warranty_expired_date
         ? `${itemForm.warranty_expired_date}T00:00:00Z`
         : undefined,
+      customer_category: itemForm.customer_category || item.value?.customer_category || 'Sell',
       qty: Math.max(1, Number(itemForm.qty) || 1),
       remarks: (itemForm.remarks || '').trim(),
     }
@@ -522,9 +532,13 @@ async function addItem(keepOpen = false) {
 
     if (keepOpen && !editingItemId.value) {
       const qtySuffix = basePayload.qty > 1 ? ` x${basePayload.qty}` : ''
+      const keptBrandId = itemForm.brand_id
+      const keptManualBrand = itemForm.manual_brand
       sessionAddedLabels.value.push(...addedLabels.map((l) => `${l}${qtySuffix}`))
       resetItemEntryFields()
-      toast.success(`${addedLabels.length} item ditambahkan. Silakan tambah item berikutnya.`)
+      itemForm.brand_id = keptBrandId
+      itemForm.manual_brand = keptManualBrand
+      toast.success(`${addedLabels.length} item ditambahkan. Silakan tambah item berikutnya (Brand dipertahankan).`)
     } else {
       showItemModal.value = false
       resetItemEntryFields()
@@ -978,6 +992,13 @@ onMounted(async () => {
               >
                 {{ itemBadge(it).label }}
               </span>
+              <span
+                v-if="it.customer_category"
+                class="badge badge-info"
+                style="font-size: 10px;"
+              >
+                {{ it.customer_category }}
+              </span>
               <span class="item-label-text">
                 {{ itemLabel(it) }}
                 <span class="text-muted">x{{ it.qty || 1 }}</span>
@@ -1344,6 +1365,11 @@ onMounted(async () => {
           </div>
         </div>
       </template>
+
+      <div class="form-group" style="margin-top: 12px;">
+        <label class="form-label font-bold">Kategori Produk (Customer Type)</label>
+        <CustomSelect v-model="itemForm.customer_category" :options="itemCustomerCategoryOptions" placeholder="-- Pilih Kategori --" class="form-select" />
+      </div>
 
       <div class="qty-remarks-row">
         <div class="form-group qty-group">

@@ -193,11 +193,43 @@ const technicianOptions = computed(() => [
     label: t.user?.name || t.name || `Teknisi ${t.id}`,
   })),
 ])
+const unitOptions = computed(() =>
+  ((store.units?.value || []) as any[]).map((u: any) => ({
+    value: String(u.id),
+    label: `${u.model || u.name || 'Unit'}${u.serial_no ? ` (${u.serial_no})` : ''}`,
+  })),
+)
+const productOptions = computed(() =>
+  ((store.products?.value || []) as any[]).map((p: any) => ({
+    value: String(p.id),
+    label: p.name || `Product ${p.id}`,
+  })),
+)
+const brandOptions = computed(() => [
+  { value: null as any, label: '-- Tanpa Brand (Opsional) --' },
+  ...((store.brands?.value || []) as any[]).map((b: any) => ({
+    value: String(b.id),
+    label: b.name || `Brand ${b.id}`,
+  })),
+])
 const customerCategoryOptions = [
   { value: 'Sell', label: 'Sell — Pengadaan Barang' },
   { value: 'Rental', label: 'Rental — Mesin Fotocopy Sewa' },
   { value: 'Service External', label: 'Service External — Hanya Service di Kita' },
 ]
+
+interface StandaloneFormItem {
+  id?: string
+  kind: 'unit' | 'product' | 'manual'
+  brand_id: string | null
+  unit_id: string | null
+  product_id: string | null
+  model: string
+  serial_no: string
+  customer_category: string
+  qty: number
+  remarks: string
+}
 
 // ══════════════════════════════════════════════════
 // MODAL ADD / EDIT
@@ -216,7 +248,32 @@ const form = reactive({
   delivery_date: new Date().toISOString().slice(0, 10),
   technician_id: null as any,
   notes: '',
+  items: [] as StandaloneFormItem[],
 })
+const removedItemIds = ref<string[]>([])
+
+function addFormItem() {
+  const prev = form.items[form.items.length - 1]
+  form.items.push({
+    kind: prev?.kind || 'product',
+    brand_id: prev?.brand_id || null,
+    unit_id: null,
+    product_id: null,
+    model: '',
+    serial_no: '',
+    customer_category: prev?.customer_category || form.customer_category || 'Sell',
+    qty: 1,
+    remarks: '',
+  })
+}
+
+function removeFormItem(index: number) {
+  const removed = form.items[index]
+  if (removed?.id) {
+    removedItemIds.value.push(String(removed.id))
+  }
+  form.items.splice(index, 1)
+}
 
 watch(
   () => form.customer_id,
@@ -242,7 +299,9 @@ function resetForm() {
     delivery_date: new Date().toISOString().slice(0, 10),
     technician_id: null,
     notes: '',
+    items: [],
   })
+  removedItemIds.value = []
 }
 
 function openAdd() {
@@ -263,7 +322,20 @@ function openEdit(row: any) {
     delivery_date: row.delivery_date ? String(row.delivery_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
     technician_id: row.technician_id || null,
     notes: row.notes || row.problem || '',
+    items: ((row.delivery_order_items || []) as any[]).map((it: any) => ({
+      id: it.id ? String(it.id) : undefined,
+      kind: it.unit_id ? 'unit' : it.product_id ? 'product' : 'manual',
+      brand_id: it.brand_id ? String(it.brand_id) : null,
+      unit_id: it.unit_id ? String(it.unit_id) : null,
+      product_id: it.product_id ? String(it.product_id) : null,
+      model: it.model || it.description || '',
+      serial_no: it.serial_no || '',
+      customer_category: it.customer_category || row.customer_category || 'Sell',
+      qty: Number(it.qty) || 1,
+      remarks: it.remarks || '',
+    })),
   })
+  removedItemIds.value = []
   showModal.value = true
 }
 
@@ -293,6 +365,38 @@ async function handleSubmit() {
         payload.technician_id = form.technician_id
       }
       await resources.update('deliveryOrders', String(editingItem.value.id), payload)
+      const doId = String(editingItem.value.id)
+
+      for (const delId of removedItemIds.value) {
+        try {
+          await resources.remove('deliveryOrderItems', delId)
+        } catch {}
+      }
+      for (const it of form.items) {
+        const itemPayload: any = {
+          delivery_order_id: doId,
+          customer_category: it.customer_category || form.customer_category || 'Sell',
+          qty: Math.max(1, Number(it.qty) || 1),
+          remarks: it.remarks || '',
+        }
+        if (it.kind === 'unit' && it.unit_id) {
+          itemPayload.unit_id = it.unit_id
+        } else if (it.kind === 'product' && it.product_id) {
+          itemPayload.product_id = it.product_id
+        } else if (it.model.trim()) {
+          itemPayload.brand_id = it.brand_id || undefined
+          itemPayload.model = it.model.trim()
+          itemPayload.description = it.model.trim()
+          itemPayload.serial_no = it.serial_no.trim()
+        } else {
+          continue
+        }
+        if (it.id) {
+          await resources.update('deliveryOrderItems', String(it.id), itemPayload)
+        } else {
+          await resources.create('deliveryOrderItems', itemPayload)
+        }
+      }
 
       // Jika ada Job Order terhubung dan teknisi diubah, sinkronkan ke Job Order
       if (form.technician_id && !isRowCompleted(editingItem.value)) {
@@ -306,7 +410,7 @@ async function handleSubmit() {
       toast.success('Customer detail diperbarui.')
     } else {
       const cust = ((store.customers?.value || []) as any[]).find((c: any) => String(c.id) === String(form.customer_id))
-      await resources.create('deliveryOrders', {
+      const createdRes: any = await resources.create('deliveryOrders', {
         do_type: 'service',
         status: 'pending',
         customer_id: form.customer_id,
@@ -321,6 +425,30 @@ async function handleSubmit() {
         customer_signature: cust?.signature || '',
         customer_name: cust?.pic_name || cust?.company_name || cust?.name || '',
       })
+      const createdDoId = createdRes?.data?.data?.id || createdRes?.data?.id || createdRes?.id
+      if (createdDoId && form.items.length > 0) {
+        for (const it of form.items) {
+          const itemPayload: any = {
+            delivery_order_id: String(createdDoId),
+            customer_category: it.customer_category || form.customer_category || 'Sell',
+            qty: Math.max(1, Number(it.qty) || 1),
+            remarks: it.remarks || '',
+          }
+          if (it.kind === 'unit' && it.unit_id) {
+            itemPayload.unit_id = it.unit_id
+          } else if (it.kind === 'product' && it.product_id) {
+            itemPayload.product_id = it.product_id
+          } else if (it.model.trim()) {
+            itemPayload.brand_id = it.brand_id || undefined
+            itemPayload.model = it.model.trim()
+            itemPayload.description = it.model.trim()
+            itemPayload.serial_no = it.serial_no.trim()
+          } else {
+            continue
+          }
+          await resources.create('deliveryOrderItems', itemPayload)
+        }
+      }
       toast.success('Form service history baru dibuat.')
     }
     await loadStandaloneData()
@@ -747,7 +875,7 @@ defineExpose({ openAdd, exportPdf, exportExcel })
     </div>
 
     <!-- ═══ MODAL ADD / EDIT ═══ -->
-    <FormModal :open="showModal" :title="editingItem ? 'Edit Customer Detail' : 'Buat Service History Mandiri'" max-width="640px" @close="showModal = false" @submit="handleSubmit">
+    <FormModal :open="showModal" :title="editingItem ? 'Edit Customer Detail & Produk' : 'Buat Service History Mandiri'" max-width="760px" @close="showModal = false" @submit="handleSubmit">
       <div class="section-title">Customer Detail — diisi CS</div>
       <div class="form-group">
         <label class="form-label">Company Name <span class="text-danger">*</span></label>
@@ -793,6 +921,74 @@ defineExpose({ openAdd, exportPdf, exportExcel })
       <div class="form-group">
         <label class="form-label">Keterangan / Keluhan Awal / Alasan Pending</label>
         <textarea v-model="form.notes" class="form-textarea" rows="2" placeholder="Keluhan dari customer, alasan pending, atau catatan pekerjaan..."></textarea>
+      </div>
+      <div class="section-title" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px;">
+        <span>Produk / Unit (Opsional — bisa beda kategori dalam 1 input)</span>
+        <button type="button" class="btn btn-xs btn-outline" @click="addFormItem">+ Tambah Produk / Unit</button>
+      </div>
+      <div v-if="form.items.length === 0" class="text-xs text-muted" style="margin-bottom: 8px;">
+        Belum ada produk ditambahkan. Klik <strong>+ Tambah Produk / Unit</strong> jika ingin menginput banyak produk dengan kategori berbeda sekaligus (atau dapat diisi teknisi nanti).
+      </div>
+      <div v-for="(it, idx) in form.items" :key="it.id || idx" style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 10px; margin-bottom: 10px; background: var(--color-bg-secondary, #f8fafc);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
+          <strong style="font-size: 12px;">Item #{{ idx + 1 }}</strong>
+          <button type="button" class="btn btn-xs btn-outline btn-danger" @click="removeFormItem(idx)">Hapus</button>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Kategori Produk</label>
+            <CustomSelect v-model="it.customer_category" :options="customerCategoryOptions" placeholder="-- Pilih Kategori --" class="form-select" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Sumber Data</label>
+            <select v-model="it.kind" class="form-input">
+              <option value="product">Produk (DB)</option>
+              <option value="unit">Unit / Mesin (DB)</option>
+              <option value="manual">Input Manual</option>
+            </select>
+          </div>
+        </div>
+        <div v-if="it.kind === 'product'" class="form-row">
+          <div class="form-group" style="flex: 2;">
+            <label class="form-label">Pilih Produk</label>
+            <CustomSelect v-model="it.product_id" :options="productOptions" placeholder="-- Pilih Produk --" :searchable="true" class="form-select" />
+          </div>
+          <div class="form-group" style="flex: 1;">
+            <label class="form-label">Qty</label>
+            <input v-model.number="it.qty" type="number" min="1" class="form-input" />
+          </div>
+        </div>
+        <div v-else-if="it.kind === 'unit'" class="form-row">
+          <div class="form-group" style="flex: 2;">
+            <label class="form-label">Pilih Unit / Mesin</label>
+            <CustomSelect v-model="it.unit_id" :options="unitOptions" placeholder="-- Pilih Unit --" :searchable="true" class="form-select" />
+          </div>
+          <div class="form-group" style="flex: 1;">
+            <label class="form-label">Qty</label>
+            <input v-model.number="it.qty" type="number" min="1" class="form-input" />
+          </div>
+        </div>
+        <div v-else class="form-row">
+          <div class="form-group" style="flex: 1;">
+            <label class="form-label">Brand</label>
+            <CustomSelect v-model="it.brand_id" :options="brandOptions" placeholder="-- Pilih Brand --" :searchable="true" class="form-select" />
+          </div>
+          <div class="form-group" style="flex: 2;">
+            <label class="form-label">Nama / Model Produk</label>
+            <input v-model="it.model" type="text" class="form-input" placeholder="Misal: Speaker Pasif Baretone" />
+          </div>
+          <div class="form-group" style="flex: 1;">
+            <label class="form-label">Serial Number</label>
+            <input v-model="it.serial_no" type="text" class="form-input" placeholder="SN (opsional)" />
+          </div>
+          <div class="form-group" style="width: 80px;">
+            <label class="form-label">Qty</label>
+            <input v-model.number="it.qty" type="number" min="1" class="form-input" />
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <input v-model="it.remarks" type="text" class="form-input" placeholder="Catatan / Remarks item (opsional)" />
+        </div>
       </div>
       <template #footer>
         <button type="button" class="btn btn-outline" @click="showModal = false">Batal</button>
