@@ -252,6 +252,99 @@ const form = reactive({
 })
 const removedItemIds = ref<string[]>([])
 
+const batchAdd = reactive({
+  kind: 'product' as 'product' | 'unit' | 'manual',
+  customer_category: 'Sell' as string,
+  brand_id: null as string | null,
+  product_ids: [] as string[],
+  unit_ids: [] as string[],
+  manual_lines: '',
+})
+
+function addBatchItems() {
+  const cat = batchAdd.customer_category || form.customer_category || 'Sell'
+  if (batchAdd.kind === 'product') {
+    if (!batchAdd.product_ids.length) {
+      toast.warning('Pilih minimal 1 produk terlebih dahulu.')
+      return
+    }
+    for (const pid of batchAdd.product_ids) {
+      form.items.push({
+        kind: 'product',
+        brand_id: null,
+        unit_id: null,
+        product_id: String(pid),
+        model: '',
+        serial_no: '',
+        customer_category: cat,
+        qty: 1,
+        remarks: '',
+      })
+    }
+    batchAdd.product_ids = []
+  } else if (batchAdd.kind === 'unit') {
+    if (!batchAdd.unit_ids.length) {
+      toast.warning('Pilih minimal 1 unit terlebih dahulu.')
+      return
+    }
+    for (const uid of batchAdd.unit_ids) {
+      form.items.push({
+        kind: 'unit',
+        brand_id: null,
+        unit_id: String(uid),
+        product_id: null,
+        model: '',
+        serial_no: '',
+        customer_category: cat,
+        qty: 1,
+        remarks: '',
+      })
+    }
+    batchAdd.unit_ids = []
+  } else {
+    const lines = batchAdd.manual_lines
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    if (!lines.length) {
+      toast.warning('Ketik minimal 1 baris nama/model produk.')
+      return
+    }
+    for (const line of lines) {
+      const parts = line.split('|').map((p) => p.trim())
+      const model = parts[0] || ''
+      const serial_no = parts[1] || ''
+      const qty = Math.max(1, Number(parts[2]) || 1)
+      if (!model) continue
+      form.items.push({
+        kind: 'manual',
+        brand_id: batchAdd.brand_id || null,
+        unit_id: null,
+        product_id: null,
+        model,
+        serial_no,
+        customer_category: cat,
+        qty,
+        remarks: '',
+      })
+    }
+    batchAdd.manual_lines = ''
+  }
+}
+
+function resolveFormItemLabel(it: StandaloneFormItem): string {
+  if (it.kind === 'product' && it.product_id) {
+    const p = productOptions.value.find((o) => o.value === String(it.product_id))
+    return p?.label || `Product #${it.product_id}`
+  }
+  if (it.kind === 'unit' && it.unit_id) {
+    const u = unitOptions.value.find((o) => o.value === String(it.unit_id))
+    return u?.label || `Unit #${it.unit_id}`
+  }
+  const b = it.brand_id ? brandOptions.value.find((o) => o.value === String(it.brand_id))?.label : ''
+  return b ? `${b} — ${it.model}` : it.model
+}
+
 function addFormItem() {
   const prev = form.items[form.items.length - 1]
   form.items.push({
@@ -923,72 +1016,102 @@ defineExpose({ openAdd, exportPdf, exportExcel })
         <textarea v-model="form.notes" class="form-textarea" rows="2" placeholder="Keluhan dari customer, alasan pending, atau catatan pekerjaan..."></textarea>
       </div>
       <div class="section-title" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px;">
-        <span>Produk / Unit (Opsional — bisa beda kategori dalam 1 input)</span>
-        <button type="button" class="btn btn-xs btn-outline" @click="addFormItem">+ Tambah Produk / Unit</button>
+        <span>Produk / Unit (Opsional — pilih banyak sekaligus &amp; bisa beda kategori)</span>
       </div>
-      <div v-if="form.items.length === 0" class="text-xs text-muted" style="margin-bottom: 8px;">
-        Belum ada produk ditambahkan. Klik <strong>+ Tambah Produk / Unit</strong> jika ingin menginput banyak produk dengan kategori berbeda sekaligus (atau dapat diisi teknisi nanti).
-      </div>
-      <div v-for="(it, idx) in form.items" :key="it.id || idx" style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 10px; margin-bottom: 10px; background: var(--color-bg-secondary, #f8fafc);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
-          <strong style="font-size: 12px;">Item #{{ idx + 1 }}</strong>
-          <button type="button" class="btn btn-xs btn-outline btn-danger" @click="removeFormItem(idx)">Hapus</button>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Kategori Produk</label>
-            <CustomSelect v-model="it.customer_category" :options="customerCategoryOptions" placeholder="-- Pilih Kategori --" class="form-select" />
+      <div style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 10px; margin-bottom: 10px; background: var(--color-bg-secondary, #f8fafc);">
+        <div class="form-row" style="margin-bottom: 8px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label">Kategori untuk batch ini</label>
+            <CustomSelect v-model="batchAdd.customer_category" :options="customerCategoryOptions" placeholder="-- Pilih Kategori --" class="form-select" />
           </div>
-          <div class="form-group">
+          <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label">Sumber Data</label>
-            <select v-model="it.kind" class="form-input">
-              <option value="product">Produk (DB)</option>
-              <option value="unit">Unit / Mesin (DB)</option>
-              <option value="manual">Input Manual</option>
+            <select v-model="batchAdd.kind" class="form-input">
+              <option value="product">Produk DB (Pilih Banyak)</option>
+              <option value="unit">Unit DB (Pilih Banyak)</option>
+              <option value="manual">Input Manual (Banyak Baris)</option>
             </select>
           </div>
         </div>
-        <div v-if="it.kind === 'product'" class="form-row">
-          <div class="form-group" style="flex: 2;">
-            <label class="form-label">Pilih Produk</label>
-            <CustomSelect v-model="it.product_id" :options="productOptions" placeholder="-- Pilih Produk --" :searchable="true" class="form-select" />
+        <div v-if="batchAdd.kind === 'product'" style="display: flex; gap: 8px; align-items: flex-end;">
+          <div class="form-group" style="flex: 1; margin-bottom: 0;">
+            <CustomSelect v-model="batchAdd.product_ids" :options="productOptions" placeholder="-- Pilih 1 atau banyak produk sekaligus --" :searchable="true" :multiple="true" class="form-select" />
           </div>
-          <div class="form-group" style="flex: 1;">
-            <label class="form-label">Qty</label>
-            <input v-model.number="it.qty" type="number" min="1" class="form-input" />
+          <button type="button" class="btn btn-sm btn-primary" @click="addBatchItems">+ Tambahkan ({{ batchAdd.product_ids.length }})</button>
+        </div>
+        <div v-else-if="batchAdd.kind === 'unit'" style="display: flex; gap: 8px; align-items: flex-end;">
+          <div class="form-group" style="flex: 1; margin-bottom: 0;">
+            <CustomSelect v-model="batchAdd.unit_ids" :options="unitOptions" placeholder="-- Pilih 1 atau banyak unit sekaligus --" :searchable="true" :multiple="true" class="form-select" />
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" @click="addBatchItems">+ Tambahkan ({{ batchAdd.unit_ids.length }})</button>
+        </div>
+        <div v-else>
+          <div class="form-row" style="margin-bottom: 6px;">
+            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+              <label class="form-label">Brand (dipertahankan untuk batch berikutnya)</label>
+              <CustomSelect v-model="batchAdd.brand_id" :options="brandOptions" placeholder="-- Pilih Brand (Opsional) --" :searchable="true" class="form-select" />
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: flex-end;">
+            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+              <textarea
+                v-model="batchAdd.manual_lines"
+                class="form-textarea"
+                rows="3"
+                placeholder="Ketik 1 produk per baris (opsional format: Nama/Model | SN | Qty)&#10;Contoh:&#10;Speaker Pasif Baretone | SN001 | 2&#10;Mixer Yamaha MG10XU"
+              ></textarea>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" @click="addBatchItems">+ Tambahkan</button>
           </div>
         </div>
-        <div v-else-if="it.kind === 'unit'" class="form-row">
-          <div class="form-group" style="flex: 2;">
-            <label class="form-label">Pilih Unit / Mesin</label>
-            <CustomSelect v-model="it.unit_id" :options="unitOptions" placeholder="-- Pilih Unit --" :searchable="true" class="form-select" />
-          </div>
-          <div class="form-group" style="flex: 1;">
-            <label class="form-label">Qty</label>
-            <input v-model.number="it.qty" type="number" min="1" class="form-input" />
-          </div>
-        </div>
-        <div v-else class="form-row">
-          <div class="form-group" style="flex: 1;">
-            <label class="form-label">Brand</label>
-            <CustomSelect v-model="it.brand_id" :options="brandOptions" placeholder="-- Pilih Brand --" :searchable="true" class="form-select" />
-          </div>
-          <div class="form-group" style="flex: 2;">
-            <label class="form-label">Nama / Model Produk</label>
-            <input v-model="it.model" type="text" class="form-input" placeholder="Misal: Speaker Pasif Baretone" />
-          </div>
-          <div class="form-group" style="flex: 1;">
-            <label class="form-label">Serial Number</label>
-            <input v-model="it.serial_no" type="text" class="form-input" placeholder="SN (opsional)" />
-          </div>
-          <div class="form-group" style="width: 80px;">
-            <label class="form-label">Qty</label>
-            <input v-model.number="it.qty" type="number" min="1" class="form-input" />
-          </div>
-        </div>
-        <div class="form-group" style="margin-bottom: 0;">
-          <input v-model="it.remarks" type="text" class="form-input" placeholder="Catatan / Remarks item (opsional)" />
-        </div>
+      </div>
+
+      <div v-if="form.items.length === 0" class="text-xs text-muted" style="margin-bottom: 8px;">
+        Belum ada produk ditambahkan (opsional, bisa juga diisi teknisi nanti).
+      </div>
+      <div v-else style="border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow-x: auto; margin-bottom: 10px;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+          <thead>
+            <tr style="background: var(--color-bg-secondary, #f1f5f9); text-align: left;">
+              <th style="padding: 6px 8px; width: 28px;">#</th>
+              <th style="padding: 6px 8px; width: 140px;">Kategori</th>
+              <th style="padding: 6px 8px;">Produk / Unit</th>
+              <th style="padding: 6px 8px; width: 110px;">SN</th>
+              <th style="padding: 6px 8px; width: 64px;">Qty</th>
+              <th style="padding: 6px 8px; width: 130px;">Catatan</th>
+              <th style="padding: 6px 8px; width: 36px;"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(it, idx) in form.items" :key="it.id || idx" style="border-top: 1px solid var(--color-border);">
+              <td style="padding: 4px 8px;">{{ idx + 1 }}</td>
+              <td style="padding: 4px 6px;">
+                <select v-model="it.customer_category" class="form-input" style="padding: 4px 6px; font-size: 12px;">
+                  <option value="Sell">Sell</option>
+                  <option value="Rental">Rental</option>
+                  <option value="Service External">Service External</option>
+                </select>
+              </td>
+              <td style="padding: 4px 6px;">
+                <input v-if="it.kind === 'manual'" v-model="it.model" type="text" class="form-input" style="padding: 4px 6px; font-size: 12px;" />
+                <span v-else style="font-weight: 500;">{{ resolveFormItemLabel(it) }}</span>
+              </td>
+              <td style="padding: 4px 6px;">
+                <input v-if="it.kind === 'manual'" v-model="it.serial_no" type="text" class="form-input" style="padding: 4px 6px; font-size: 12px;" placeholder="-" />
+                <span v-else class="text-muted">—</span>
+              </td>
+              <td style="padding: 4px 6px;">
+                <input v-model.number="it.qty" type="number" min="1" class="form-input" style="padding: 4px 6px; font-size: 12px; text-align: center;" />
+              </td>
+              <td style="padding: 4px 6px;">
+                <input v-model="it.remarks" type="text" class="form-input" style="padding: 4px 6px; font-size: 12px;" placeholder="Catatan..." />
+              </td>
+              <td style="padding: 4px 6px; text-align: center;">
+                <button type="button" class="btn btn-xs btn-outline btn-danger" @click="removeFormItem(idx)" title="Hapus">×</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
       <template #footer>
         <button type="button" class="btn btn-outline" @click="showModal = false">Batal</button>
