@@ -283,17 +283,20 @@ export function formatUnitDisplayName(
 }
 
 /**
- * Format nama lengkap produk / consumable / sparepart agar selalu memuat Brand.
- * Contoh: "Canon Toner NPG-59 Black", "Epson Tinta 003 Black"
+ * Format nama lengkap produk / consumable / sparepart.
+ * Format: [Kategori] [Brand] [Nama]
+ * Contoh: "PRINTER Inject EPSON EcoTank L3251 Wi-Fi All-in-One Ink Tank Printer"
  */
 export function formatProductDisplayName(
   p: any,
-  lookups?: { findBrand?: (id: any) => any }
+  lookups?: { findBrand?: (id: any) => any; findCategory?: (id: any) => any }
 ): string {
   if (!p) return '-';
   if (typeof p === 'string') return p.trim() || '-';
 
   const rawName = cleanString(p.name);
+
+  // Resolve brand
   let brandName = cleanString(p.brand?.name || p.brand_name || (typeof p.brand === 'string' ? p.brand : ''));
   if ((!brandName || brandName === '-') && p.brand_id && lookups?.findBrand) {
     brandName = cleanString(lookups.findBrand(p.brand_id)?.name);
@@ -309,15 +312,25 @@ export function formatProductDisplayName(
     }
   }
 
-  if (!brandName) {
-    return rawName || '-';
+  // Resolve category
+  let categoryName = cleanString(p.category?.name || p.category_name || '');
+  if ((!categoryName || categoryName === '-') && p.category_id && lookups?.findCategory) {
+    categoryName = cleanString(lookups.findCategory(p.category_id)?.name);
   }
+  if (categoryName === '-') categoryName = '';
 
-  // Jika nama sudah memuat brand, tidak perlu diduplikasi
-  if (containsWord(rawName, brandName)) {
-    return rawName;
+  // Susun: [Kategori] [Brand] [Nama]
+  // Hindari duplikasi — jika nama sudah mengandung kategori/brand, tidak ditambahkan lagi
+  const parts: string[] = [];
+
+  if (categoryName && !containsWord(rawName, categoryName)) {
+    parts.push(categoryName);
   }
+  if (brandName && !containsWord(rawName, brandName)) {
+    parts.push(brandName);
+  }
+  parts.push(rawName);
 
-  return `${brandName} ${rawName}`.trim();
+  return parts.filter(Boolean).join(' ').trim() || '-';
 }
 

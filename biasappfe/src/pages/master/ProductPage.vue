@@ -364,7 +364,7 @@ async function exportStockExcel() {
 
     rows.push([
       { v: idx + 1, style: 'borderCenter' },
-      { v: formatProductDisplayName(p), style: 'border' },
+      { v: formatProductDisplayName(p, { findCategory: (id: any) => categories.value.find((c: any) => String(c.id) === String(id)) }), style: 'border' },
       { v: p.sku || '-', style: 'borderCenter' },
       { v: (p.category as any)?.name || '-', style: 'border' },
       { v: (p.uom as any)?.name || '-', style: 'borderCenter' },
@@ -409,7 +409,7 @@ async function exportStockPdf() {
     return `
       <tr>
         <td style="text-align: center;">${idx + 1}</td>
-        <td style="font-weight: 500;">${formatProductDisplayName(p)}</td>
+        <td style="font-weight: 500;">${formatProductDisplayName(p, { findCategory: (id) => categories.value.find((c) => String(c.id) === String(id)) })}</td>
         <td style="text-align: center; font-family: monospace;">${p.sku || '-'}</td>
         <td>${(p.category as any)?.name || '-'}</td>
         <td style="text-align: center;">${(p.uom as any)?.name || '-'}</td>
@@ -593,7 +593,7 @@ async function exportStockPdf() {
       </template>
       <template #cell-name="{ row }">
         <div style="white-space: normal; word-break: break-word; line-height: 1.4;">
-          {{ formatProductDisplayName(row) }}
+          {{ formatProductDisplayName(row, { findCategory: (id: any) => categories.value.find((c: any) => String(c.id) === String(id)) }) }}
         </div>
       </template>
       <template #cell-price="{ value }">{{
@@ -833,7 +833,7 @@ async function exportStockPdf() {
       :open="showTrackingModal"
       target-kind="product"
       :item="trackingItem"
-      :display-title="trackingItem ? formatProductDisplayName(trackingItem) : ''"
+      :display-title="trackingItem ? formatProductDisplayName(trackingItem, { findCategory: (id: any) => categories.value.find((c: any) => String(c.id) === String(id)) }) : ''"
       code-label="SN / SKU"
       :code-value="trackingItem?.sku || ''"
       :item-type-label="trackingItem?.category?.name || ''"

@@ -213,12 +213,18 @@ const itemForm = reactive({
   unit_type_id: '' as any,
   model: '',
   serial_no: '',
+  serial_nos_text: '' as string, // multi-SN input: satu SN per baris
   warranty_status: '',
   warranty_expired_date: '',
   save_to_master: false,
   qty: 1,
   remarks: ''
 })
+
+// Computed: apakah mode multi-SN aktif (manual + tidak edit + unit category)
+const isMultiSnMode = computed(() =>
+  itemForm.source === 'manual' && !editingItemId.value
+)
 
 const itemLookups = {
   findUnit: (uid: any) => store.findUnit(uid),
@@ -261,6 +267,7 @@ function resetItemEntryFields() {
     unit_type_id: '',
     model: '',
     serial_no: '',
+    serial_nos_text: '',
     warranty_status: '',
     warranty_expired_date: '',
     save_to_master: false,
@@ -294,6 +301,7 @@ function setItemSource(src: 'db' | 'manual') {
     itemForm.unit_type_id = ''
     itemForm.model = ''
     itemForm.serial_no = ''
+    itemForm.serial_nos_text = ''
     itemForm.warranty_status = ''
     itemForm.warranty_expired_date = ''
     itemForm.save_to_master = false
@@ -331,6 +339,7 @@ async function openEditItemModal(it: any) {
     itemForm.brand_id = it.brand_id || ''
     itemForm.model = it.description || it.model || ''
     itemForm.serial_no = it.serial_no || ''
+    itemForm.serial_nos_text = it.serial_no || ''
   } else {
     itemForm.category = 'unit'
     itemForm.source = 'manual'
@@ -338,6 +347,7 @@ async function openEditItemModal(it: any) {
     itemForm.unit_type_id = it.unit_type_id || ''
     itemForm.model = it.model || ''
     itemForm.serial_no = it.serial_no || ''
+    itemForm.serial_nos_text = it.serial_no || ''
     itemForm.warranty_status = it.warranty_status || ''
     itemForm.warranty_expired_date = it.warranty_expired_date ? String(it.warranty_expired_date).slice(0, 10) : ''
   }
@@ -404,8 +414,20 @@ async function addItem(keepOpen = false) {
   }
 
   const serialUpper = (itemForm.serial_no || '').trim().toUpperCase()
+
+  // Parse daftar SN dari textarea (mode multi-SN, hanya saat tambah baru bukan edit)
+  const parsedSerialNos: string[] = isMultiSnMode.value
+    ? itemForm.serial_nos_text
+        .split(/[\n,;]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    : []
+  const isMultiManualSN = isMultiSnMode.value && parsedSerialNos.length > 1
+
   if (itemForm.category === 'unit' && itemForm.source === 'manual' && itemForm.save_to_master) {
-    if (!itemForm.brand_id || itemForm.brand_id === MANUAL_BRAND_VALUE || !itemForm.unit_type_id || !trimmedModel || !serialUpper) {
+    // Untuk mode save_to_master, SN wajib. Kalau multi-SN, semua harus ada.
+    const snToCheck = isMultiManualSN ? parsedSerialNos : [serialUpper || (isMultiSnMode.value ? parsedSerialNos[0] || '' : serialUpper)]
+    if (!itemForm.brand_id || itemForm.brand_id === MANUAL_BRAND_VALUE || !itemForm.unit_type_id || !trimmedModel || snToCheck.some((s) => !s)) {
       toast.warning('Untuk menyimpan ke Master Unit, lengkapi Brand (DB), Tipe Produk, Model, dan Serial Number.')
       return
     }
@@ -415,38 +437,42 @@ async function addItem(keepOpen = false) {
   try {
     let finalUnitId = itemForm.category === 'unit' && itemForm.source === 'db' ? itemForm.unit_id : null
 
-    if (itemForm.category === 'unit' && itemForm.source === 'manual' && itemForm.save_to_master) {
+    // Helper: buat atau cari unit di master berdasarkan SN
+    const resolveUnitIdBySN = async (snVal: string): Promise<string | null> => {
       const existing = ((store.units.value ?? []) as any[]).find(
-        (u: any) => String(u.serial_no || '').trim().toUpperCase() === serialUpper,
+        (u: any) => String(u.serial_no || '').trim().toUpperCase() === snVal,
       )
-      if (existing) {
-        finalUnitId = existing.id
-      } else {
-        try {
-          await resources.units.create({
-            name: trimmedModel || 'Unit',
-            brand_id: itemForm.brand_id,
-            type_id: itemForm.unit_type_id,
-            model: trimmedModel,
-            serial_no: serialUpper,
-            is_external: true,
-            status: 'available',
-          })
-        } catch (createErr: any) {
-          console.warn('Unit create notice (already exists or restored):', createErr)
-        }
-        await store.refreshOnly(['units'])
-        const found = ((store.units.value ?? []) as any[]).find(
-          (u: any) => String(u.serial_no || '').trim().toUpperCase() === serialUpper,
-        )
-        if (found) {
-          finalUnitId = found.id
-        } else {
-          toast.error('Gagal menambahkan unit ke Master Unit. Silakan coba lagi.')
-          isSaving.value = false
-          return
-        }
+      if (existing) return existing.id
+      try {
+        await resources.units.create({
+          name: trimmedModel || 'Unit',
+          brand_id: itemForm.brand_id,
+          type_id: itemForm.unit_type_id,
+          model: trimmedModel,
+          serial_no: snVal,
+          is_external: true,
+          status: 'available',
+        })
+      } catch (createErr: any) {
+        console.warn('Unit create notice (already exists or restored):', createErr)
       }
+      await store.refreshOnly(['units'])
+      const found = ((store.units.value ?? []) as any[]).find(
+        (u: any) => String(u.serial_no || '').trim().toUpperCase() === snVal,
+      )
+      return found?.id ?? null
+    }
+
+    if (itemForm.category === 'unit' && itemForm.source === 'manual' && itemForm.save_to_master && !isMultiManualSN) {
+      // Single SN save to master (path lama)
+      const snVal = isMultiSnMode.value ? (parsedSerialNos[0] || serialUpper) : serialUpper
+      const uid = await resolveUnitIdBySN(snVal)
+      if (!uid) {
+        toast.error('Gagal menambahkan unit ke Master Unit. Silakan coba lagi.')
+        isSaving.value = false
+        return
+      }
+      finalUnitId = uid
     }
 
     const isManualUnit = itemForm.category === 'unit' && itemForm.source === 'manual' && !itemForm.save_to_master
@@ -464,12 +490,17 @@ async function addItem(keepOpen = false) {
       ? itemForm.unit_type_id
       : null
 
+    // SN yang dipakai saat single-SN mode (edit atau bukan multi-SN)
+    const effectiveSerialUpper = isMultiSnMode.value
+      ? (parsedSerialNos.length === 1 ? parsedSerialNos[0] : serialUpper)
+      : serialUpper
+
     const basePayload: any = {
       delivery_order_id: id,
       brand_id: finalBrandId,
       unit_type_id: finalUnitTypeId,
       model: (isManualUnit || isManualProduct || isExternalSavedUnit) ? finalModel : '',
-      serial_no: (isManualUnit || isManualProduct || isExternalSavedUnit) ? serialUpper : '',
+      serial_no: (isManualUnit || isManualProduct || isExternalSavedUnit) ? effectiveSerialUpper : '',
       description: isManualProduct ? finalModel : '',
       warranty_status: (isManualUnit || isExternalSavedUnit) ? (itemForm.warranty_status || '') : '',
       warranty_expired_date: (isManualUnit || isExternalSavedUnit) && itemForm.warranty_expired_date
@@ -517,6 +548,26 @@ async function addItem(keepOpen = false) {
       for (const pid of itemForm.product_ids) {
         await resources.deliveryOrderItems.create({ ...basePayload, unit_id: null, product_id: pid })
         addedLabels.push(itemLabel({ product_id: pid }))
+      }
+    } else if (isMultiManualSN) {
+      // Multi-SN manual: satu item per SN, model sama
+      for (const snVal of parsedSerialNos) {
+        let resolvedUnitId: string | null = null
+        if (isExternalSavedUnit) {
+          resolvedUnitId = await resolveUnitIdBySN(snVal)
+          if (!resolvedUnitId) {
+            toast.error(`Gagal simpan ke Master Unit untuk SN: ${snVal}`)
+            continue
+          }
+        }
+        const perSnPayload = {
+          ...basePayload,
+          serial_no: snVal,
+          unit_id: resolvedUnitId,
+          product_id: null,
+        }
+        await resources.deliveryOrderItems.create(perSnPayload)
+        addedLabels.push(`${finalModel} (${snVal})`)
       }
     } else {
       const itemPayload = {
@@ -747,7 +798,7 @@ async function executeCompleteForm() {
     const now = new Date()
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
     form.time_out = form.time_out || hm
-    await api.patch(`/delivery-orders/${id}`, { ...form, status: 'completed' })
+    await api.patch(`/delivery-orders/${id}`, { ...form, status: 'delivered' })
     const linked = ((store.jobOrders?.value || []) as any[]).find((j: any) => String(j.delivery_order_id) === String(id))
     if (linked?.id) {
       try {
@@ -1298,8 +1349,44 @@ onMounted(async () => {
               <input v-model="itemForm.model" type="text" class="form-input" placeholder="Misal: Epson L3210 / ThinkPad X1" />
             </div>
             <div class="form-group">
-              <label class="form-label font-bold">Serial Number <span v-if="itemForm.save_to_master" class="text-danger">*</span></label>
-              <input v-model="itemForm.serial_no" type="text" class="form-input uppercase-input" placeholder="SN (opsional jika tidak ada)" autocapitalize="characters" autocomplete="off" spellcheck="false" @input="itemForm.serial_no = (itemForm.serial_no || '').toUpperCase()" />
+              <label class="form-label font-bold">
+                Serial Number <span v-if="itemForm.save_to_master" class="text-danger">*</span>
+                <span v-if="!editingItemId" class="text-muted" style="font-weight:400; font-size:11px;"> — 1 SN per baris untuk multi-unit</span>
+              </label>
+              <!-- Edit mode: input biasa -->
+              <input
+                v-if="editingItemId"
+                v-model="itemForm.serial_no"
+                type="text"
+                class="form-input uppercase-input"
+                placeholder="SN (opsional jika tidak ada)"
+                autocapitalize="characters"
+                autocomplete="off"
+                spellcheck="false"
+                @input="itemForm.serial_no = (itemForm.serial_no || '').toUpperCase()"
+              />
+              <!-- Tambah baru: textarea multi-SN -->
+              <textarea
+                v-else
+                v-model="itemForm.serial_nos_text"
+                class="form-input uppercase-input"
+                rows="3"
+                placeholder="Contoh:&#10;SN001&#10;SN002&#10;SN003&#10;(1 baris = 1 unit, bisa juga 1 SN saja)"
+                autocapitalize="characters"
+                autocomplete="off"
+                spellcheck="false"
+                style="resize: vertical; min-height: 72px; font-family: monospace; font-size: 13px;"
+                @input="itemForm.serial_nos_text = (itemForm.serial_nos_text || '').toUpperCase()"
+              />
+              <div
+                v-if="!editingItemId && itemForm.serial_nos_text.trim()"
+                class="text-xs text-muted mt-xs"
+              >
+                {{ itemForm.serial_nos_text.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).length }} SN terdeteksi
+                <span v-if="itemForm.serial_nos_text.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).length > 1">
+                  → akan membuat {{ itemForm.serial_nos_text.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).length }} item terpisah
+                </span>
+              </div>
             </div>
           </div>
           <div class="form-row">
@@ -1365,7 +1452,6 @@ onMounted(async () => {
           </div>
         </div>
       </template>
-
       <div class="form-group" style="margin-top: 12px;">
         <label class="form-label font-bold">Kategori Produk (Customer Type)</label>
         <CustomSelect v-model="itemForm.customer_category" :options="itemCustomerCategoryOptions" placeholder="-- Pilih Kategori --" class="form-select" />

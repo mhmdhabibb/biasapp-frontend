@@ -1786,7 +1786,7 @@ async function exportStockPdf() {
 
         <template #cell-name="{ row }">
           <div class="unit-name-cell">
-            <span class="unit-title">{{ row.name || formatUnitDisplayName(row) }}</span>
+            <span class="unit-title">{{ formatUnitDisplayName(row) }}</span>
             <span
               v-if="row.is_external"
               class="badge badge-warning badge-external"
@@ -2150,7 +2150,7 @@ async function exportStockPdf() {
       :item="trackingItem"
       :display-title="
         trackingItem
-          ? trackingItem.name || formatUnitDisplayName(trackingItem)
+          ? formatUnitDisplayName(trackingItem)
           : ''
       "
       code-label="SN"
